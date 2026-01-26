@@ -21,6 +21,13 @@ use crate::rust_tree::gitignore::{glob_text, GitignoreRules};
 use crate::rust_tree::options::TreeOptions;
 use crate::rust_tree::utils::bytes_to_human_readable;
 
+#[derive(Clone, Copy)]
+enum IndentState {
+    Normal,
+    Highlight,
+    IsParentLast,
+}
+
 fn format_date(time: SystemTime) -> String {
     let seconds = match time.duration_since(UNIX_EPOCH) {
         Ok(d) => i128::from(d.as_secs()),
@@ -147,8 +154,10 @@ fn read_entry(
 fn format_entry_line(
     info: &EntryInfo,
     options: &TreeOptions,
-    indent_state: &[bool],
+    indent_state: &[IndentState],
     is_last: bool,
+    this_entry_matches: bool,
+    has_parent_matched: bool,
     icon_manager: Option<&IconManager>,
 ) -> std::io::Result<String> {
     let path = &info.path;
@@ -175,12 +184,17 @@ fn format_entry_line(
     // Indent only if not disabled and depth > 0.
     // Note: indent_state is empty when depth == 0.
     if !options.no_indent && !indent_state.is_empty() {
-        for &is_parent_last in indent_state.iter() {
-            if is_parent_last {
-                line.push_str("    ");
-            } else {
-                let vertical_line = if options.ascii { "|   " } else { "│   " };
-                line.push_str(vertical_line);
+        for indent_state in indent_state.iter() {
+            match indent_state {
+                IndentState::Normal => {
+                    let vertical_line = if options.ascii { "|   " } else { "│   " };
+                    line.push_str(vertical_line);
+                }
+                IndentState::Highlight => {
+                    let vertical_line = if options.ascii { "|   " } else { "│   " };
+                    line.push_str(&ansi_term::Colour::Red.paint(vertical_line).to_string());
+                }
+                IndentState::IsParentLast => line.push_str("    "),
             }
         }
     }
@@ -195,7 +209,11 @@ fn format_entry_line(
         (false, false, true) => "|-- ",
         (false, false, false) => "├── ",
     };
-    line.push_str(line_prefix);
+    if has_parent_matched && !options.no_color {
+        line.push_str(&ansi_term::Colour::Red.paint(line_prefix).to_string());
+    } else {
+        line.push_str(line_prefix);
+    }
 
     // --- Name (potentially colored) ---
     let name_part = if options.full_path {
@@ -215,7 +233,9 @@ fn format_entry_line(
         name_part
     };
 
-    let colored_name = if options.no_color || !options.color {
+    let colored_name = if this_entry_matches && !options.no_color {
+        ansi_term::Colour::Red.paint(&display_name).to_string()
+    } else if options.no_color || !options.color {
         display_name
     } else {
         colorize_path(path, file_type, &display_name)
@@ -472,23 +492,54 @@ impl Walk<'_> {
         let raw = self.raw_entries(path, depth)?;
         let entries = self.prepare(raw, depth, matched, rules)?;
         let found = !entries.is_empty();
-        self.emit(writer, entries, depth, stats, &mut indent.to_vec(), rules)?;
+        let mut indent = indent
+            .iter()
+            .map(|&last| {
+                if last {
+                    IndentState::IsParentLast
+                } else {
+                    IndentState::Normal
+                }
+            })
+            .collect();
+        self.emit(writer, entries, depth, stats, &mut indent, matched, rules)?;
         Ok(found)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
         writer: &mut impl Write,
         entries: Vec<EntryInfo>,
         depth: usize,
         stats: &mut (u64, u64),
-        indent: &mut Vec<bool>,
+        indent: &mut Vec<IndentState>,
+        has_parent_matches: bool,
         rules: &GitignoreRules,
     ) -> io::Result<()> {
         let count = entries.len();
         for (i, info) in entries.into_iter().enumerate() {
             let last = i + 1 == count;
-            let line = format_entry_line(&info, self.options, indent, last, self.icons)?;
+            let this_entry_matches = if info.metadata.is_dir() {
+                dir_matches_pattern(&info.path, self.options)
+            } else {
+                info.path.file_name().is_some_and(|name| {
+                    let name = glob_text(name);
+                    self.options
+                        .pattern_glob
+                        .iter()
+                        .any(|pattern| pattern.matches(&name))
+                })
+            };
+            let line = format_entry_line(
+                &info,
+                self.options,
+                indent,
+                last,
+                this_entry_matches,
+                has_parent_matches,
+                self.icons,
+            )?;
             writeln!(writer, "{line}")?;
             if info.targets_dir {
                 stats.0 += 1;
@@ -503,9 +554,25 @@ impl Walk<'_> {
             {
                 continue;
             }
-            indent.push(last);
+            let next_indent = if last {
+                IndentState::IsParentLast
+            } else if has_parent_matches && !self.options.no_color {
+                IndentState::Highlight
+            } else {
+                IndentState::Normal
+            };
+            indent.push(next_indent);
+            let child_matches = has_parent_matches || this_entry_matches;
             if self.prune() {
-                self.emit(writer, info.children, depth + 1, stats, indent, rules)?;
+                self.emit(
+                    writer,
+                    info.children,
+                    depth + 1,
+                    stats,
+                    indent,
+                    child_matches,
+                    rules,
+                )?;
             } else {
                 let (children, nested) = self.children(&info.path, depth, rules)?;
                 self.emit(
@@ -514,6 +581,7 @@ impl Walk<'_> {
                     depth + 1,
                     stats,
                     indent,
+                    child_matches,
                     nested.as_ref().unwrap_or(rules),
                 )?;
             }
