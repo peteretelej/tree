@@ -101,6 +101,17 @@ jobs:
 
           opener = urllib.request.build_opener(NoRedirects)
 
+          class ScanError(RuntimeError):
+              """Only include messages safe for the step summary."""
+
+          def is_pending(error):
+              try:
+                  payload = json.load(error)
+              except (ValueError, RecursionError, OSError, http.client.HTTPException):
+                  return False
+              detail = payload.get("error") if isinstance(payload, dict) else None
+              return isinstance(detail, dict) and detail.get("code") == "NotAvailableYet"
+
           def request(method, url, *, body=None, content_type=None):
               global last_request_at
               for attempt in range(MAX_RETRIES + 1):
@@ -112,28 +123,25 @@ jobs:
                       headers["content-type"] = content_type
                   req = urllib.request.Request(url, data=body, headers=headers, method=method)
                   delay = min(120, 2 ** attempt * 5)
+                  last_request_at = time.monotonic()
                   try:
-                      last_request_at = time.monotonic()
-                      try:
-                          with opener.open(req, timeout=90) as response:
-                              return json.load(response)
-                      except urllib.error.HTTPError as error:
-                          with error:
-                              if 300 <= error.code < 400:
-                                  raise RuntimeError("VirusTotal redirect refused")
-                              if error.code not in RETRYABLE_HTTP:
-                                  payload = json.load(error)
-                                  if payload.get("error", {}).get("code") != "NotAvailableYet":
-                                      raise RuntimeError(f"VirusTotal returned HTTP {error.code}")
-                              retry_after = error.headers.get("Retry-After")
-                              if retry_after and retry_after.isdigit():
-                                  delay = min(120, float(retry_after))
+                      with opener.open(req, timeout=90) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as error:
+                      with error:
+                          if 300 <= error.code < 400:
+                              raise ScanError("VirusTotal redirect refused")
+                          if attempt == MAX_RETRIES or (
+                              error.code not in RETRYABLE_HTTP and not is_pending(error)
+                          ):
+                              raise ScanError(f"VirusTotal returned HTTP {error.code}")
+                          retry_after = error.headers.get("Retry-After")
+                          if retry_after and retry_after.isdigit():
+                              delay = min(120, float(retry_after))
                   except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError):
                       if attempt == MAX_RETRIES:
                           raise
-                  if attempt < MAX_RETRIES:
-                      time.sleep(delay + random.uniform(0, 2))
-              raise RuntimeError("VirusTotal retry loop ended unexpectedly")
+                  time.sleep(delay + random.uniform(0, 2))
 
           def upload(path):
               boundary = uuid.uuid4().hex
@@ -158,7 +166,7 @@ jobs:
                   attributes = response["data"]["attributes"]
                   if attributes["status"] == "completed":
                       return attributes
-              raise RuntimeError("VirusTotal analysis did not complete within 30 minutes")
+              raise ScanError("VirusTotal analysis did not complete within 30 minutes")
 
           def escape(value):
               return re.sub(r"[^A-Za-z0-9 .(),:_-]", " ", str(value))
@@ -190,7 +198,8 @@ jobs:
                   results.append((path.name, sha256, verdict, report_url, ", ".join(engines)))
               except Exception as error:
                   errors += 1
-                  results.append((path.name, sha256, f"error: {type(error).__name__}", report_url, ""))
+                  reason = str(error) if isinstance(error, ScanError) else type(error).__name__
+                  results.append((path.name, sha256, f"error: {reason}", report_url, ""))
 
           lines = [
               "<!-- virustotal-monitoring:start -->",
