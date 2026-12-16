@@ -226,27 +226,43 @@ jobs:
           PY
 
       - name: Update release notes
-        if: success() && steps.scan.outputs.errors == '0'
+        if: success() && steps.scan.outputs.errors != '' && steps.scan.outputs.detections != ''
+        env:
+          ERRORS: ${{ steps.scan.outputs.errors }}
         run: |
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release-body.md
           python <<'PY'
+          import json
+          import os
+          import subprocess
           from pathlib import Path
 
           start = "<!-- virustotal-monitoring:start -->"
           end = "<!-- virustotal-monitoring:end -->"
-          body = Path("release-body.md").read_text(encoding="utf-8")
-          results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
+          release = [os.environ["RELEASE_TAG"], "--repo", os.environ["GITHUB_REPOSITORY"]]
+          metadata = subprocess.check_output(["gh", "release", "view", *release, "--json", "body"])
+          body = json.loads(metadata)["body"] or ""
+          complete = os.environ["ERRORS"] == "0"
+          if complete:
+              results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
+          else:
+              results = f"{start}\n## VirusTotal monitoring\n\nVirusTotal monitoring was incomplete.\n{end}"
+
+          updated = body
           if start in body or end in body:
               if body.count(start) != 1 or body.count(end) != 1 or body.index(start) > body.index(end):
                   raise RuntimeError("Invalid monitoring markers in release notes")
               before, remainder = body.split(start, 1)
               _, after = remainder.split(end, 1)
-              body = before.rstrip() + "\n\n" + results + after
-          else:
-              body = body.rstrip() + "\n\n" + results + "\n"
-          Path("updated-release-body.md").write_text(body, encoding="utf-8")
+              updated = before + results + after
+          elif complete:
+              updated = body.rstrip() + "\n\n" + results + "\n"
+          if updated != body:
+              subprocess.run(
+                  ["gh", "release", "edit", *release, "--notes-file", "-"],
+                  input=updated.encode("utf-8"),
+                  check=True,
+              )
           PY
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file updated-release-body.md
 
       - name: Set monitoring status
         if: always()
