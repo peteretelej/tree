@@ -46,6 +46,26 @@ if (( $# == 0 )); then
     exit 0
 fi
 
+snapshot_cache() {
+    local python
+    for python in python3 python; do
+        "$python" -I -c pass >/dev/null 2>&1 || continue
+        "$python" -I -c '
+import json, sys
+from pathlib import Path
+
+target = Path(json.load(sys.stdin.buffer)["target_directory"])
+snapshot = Path.cwd()
+if snapshot in target.parents:
+    relative = target.relative_to(snapshot)
+    cache = Path(sys.argv[1]).resolve() / relative
+    if relative.parts[0].lower() != ".git" and cache.resolve() == cache:
+        sys.stdout.buffer.write((cache.as_posix() + "/").encode())
+' "$1"
+        return
+    done
+}
+
 check_commit() (
     local checkout=$PWD target_dir metadata default_metadata
     snapshot=$(mktemp -d)
@@ -54,19 +74,22 @@ check_commit() (
     git archive "$1" | tar -xm -C "$snapshot"
     cd "$snapshot"
     target_dir=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-}}
+    if [[ -z $target_dir ]]; then
+        metadata=$(cargo metadata --no-deps --format-version 1 --locked)
+        default_metadata=$(CARGO_TARGET_DIR=target cargo metadata --no-deps --format-version 1 --locked)
+        if [[ $metadata == "$default_metadata" ]]; then
+            target_dir=target/pre-push
+        else
+            # Reuse snapshot-local output without overriding external Cargo paths.
+            target_dir=$(snapshot_cache "$checkout" <<<"$metadata")
+        fi
+    fi
     if [[ -n $target_dir ]]; then
         case "$target_dir" in
             /*|[A-Za-z]:/*|[A-Za-z]:'\'*|'\\'*) ;;
             *) target_dir="$checkout/$target_dir" ;;
         esac
         export CARGO_TARGET_DIR="$target_dir"
-    else
-        # Override only Cargo's default, leaving configured target directories intact.
-        metadata=$(cargo metadata --no-deps --format-version 1 --locked)
-        default_metadata=$(CARGO_TARGET_DIR=target cargo metadata --no-deps --format-version 1 --locked)
-        if [[ $metadata == "$default_metadata" ]]; then
-            export CARGO_TARGET_DIR="$checkout/target/pre-push"
-        fi
     fi
     run_checks
 )
