@@ -91,7 +91,7 @@ pub struct Cli {
     #[arg(
         short = 'C',
         long = "color",
-        help = "Turn colorization on always, using built-in color defaults if the LS_COLORS environment variable is not set. Helpful when piping output to other programs."
+        help = "Use built-in colors even when piping output."
     )]
     pub color: bool,
 
