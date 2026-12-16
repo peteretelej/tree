@@ -47,21 +47,43 @@ if (( $# == 0 )); then
 fi
 
 check_commit() (
-    local snapshot
+    local checkout=$PWD target_dir metadata default_metadata
     snapshot=$(mktemp -d)
     trap 'rm -rf -- "$snapshot"' EXIT
-    git archive "$1" | tar -x -C "$snapshot"
+    # Cargo checks mtimes, and a later snapshot can contain an older commit.
+    git archive "$1" | tar -xm -C "$snapshot"
     cd "$snapshot"
-    run_checks </dev/null
+    target_dir=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-}}
+    if [[ -n $target_dir ]]; then
+        case "$target_dir" in
+            /*|[A-Za-z]:/*|[A-Za-z]:'\'*|'\\'*) ;;
+            *) target_dir="$checkout/$target_dir" ;;
+        esac
+        export CARGO_TARGET_DIR="$target_dir"
+    else
+        # Override only Cargo's default, leaving configured target directories intact.
+        metadata=$(cargo metadata --no-deps --format-version 1 --locked)
+        default_metadata=$(CARGO_TARGET_DIR=target cargo metadata --no-deps --format-version 1 --locked)
+        if [[ $metadata == "$default_metadata" ]]; then
+            export CARGO_TARGET_DIR="$checkout/target/pre-push"
+        fi
+    fi
+    run_checks
 )
 
 checked=" "
 while read -r local_ref oid remote_ref remote_oid; do
     [[ $oid =~ ^0+$ ]] && continue
-    commit=$(git rev-parse --verify "$oid^{commit}")
+    commit=$(git rev-parse --verify --end-of-options "$oid^{}")
+    object_type=$(git cat-file -t "$commit")
+    case "$object_type" in
+        tree|blob) continue ;;
+        commit) ;;
+        *) echo "Unexpected object type for $local_ref: $object_type" >&2; exit 1 ;;
+    esac
     if [[ $checked != *" $commit "* ]]; then
         echo "Checking $local_ref ($commit)"
-        check_commit "$commit"
+        check_commit "$commit" </dev/null
         checked+="$commit "
     fi
 done

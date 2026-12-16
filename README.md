@@ -187,6 +187,8 @@ Consider copying the `pre-push` script to your git hooks directory:
 cp scripts/pre-push .git/hooks/pre-push
 ```
 
+The hook checks each distinct commit tip in a temporary directory and reuses build output in `target/pre-push` by default. It respects `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, and `build.target-dir` in Cargo configuration files visible from the snapshot.
+
 #### VS Code Settings
 
 For VS Code users, add this to your settings.json:
