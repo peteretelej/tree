@@ -183,11 +183,12 @@ pub struct Cli {
     pub gitignore: bool,
 }
 
-fn parse_patterns(values: &[String]) -> Result<Vec<Pattern>, String> {
+fn parse_patterns(values: &[String], flag: &str) -> Result<Vec<Pattern>, String> {
+    let parse = |part: &str| parse_glob_pattern(part).map_err(|e| format!("{flag}: {part:?}: {e}"));
     let mut patterns = Vec::new();
     for value in values {
         if value.is_empty() {
-            patterns.push(parse_glob_pattern("")?);
+            patterns.push(parse("")?);
             continue;
         }
         let mut start = 0;
@@ -200,13 +201,13 @@ fn parse_patterns(values: &[String]) -> Result<Vec<Pattern>, String> {
                 chars.find(|&(_, c)| c == ']');
             } else if ch == '|' {
                 if start < index {
-                    patterns.push(parse_glob_pattern(&value[start..index])?);
+                    patterns.push(parse(&value[start..index])?);
                 }
                 start = index + 1;
             }
         }
         if start < value.len() {
-            patterns.push(parse_glob_pattern(&value[start..])?);
+            patterns.push(parse(&value[start..])?);
         }
     }
     Ok(patterns)
@@ -214,8 +215,8 @@ fn parse_patterns(values: &[String]) -> Result<Vec<Pattern>, String> {
 
 /// Convert CLI arguments to TreeOptions
 pub fn cli_to_options(cli: &Cli) -> Result<TreeOptions, String> {
-    let pattern_glob = parse_patterns(&cli.pattern)?;
-    let exclude_patterns = parse_patterns(&cli.exclude)?;
+    let pattern_glob = parse_patterns(&cli.pattern, "-P")?;
+    let exclude_patterns = parse_patterns(&cli.exclude, "-I")?;
 
     Ok(TreeOptions {
         all_files: cli.all_files,
@@ -259,8 +260,8 @@ pub fn run_cli() -> io::Result<()> {
 
 /// Execute with provided arguments (useful for testing)
 pub fn run_with_args(args: Vec<String>) -> io::Result<()> {
-    let cli = Cli::try_parse_from(args)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    let cli =
+        Cli::try_parse_from(args).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
 
     let options = cli_to_options(&cli).map_err(|e| {
         io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid pattern: {e}"))
@@ -490,7 +491,8 @@ mod tests {
 
     #[test]
     fn preserve_literal_spaces_pipes_and_empty_patterns() {
-        let patterns = parse_patterns(&["| leading|[a|b]*||end |".into(), "".into()]).unwrap();
+        let patterns =
+            parse_patterns(&["| leading|[a|b]*||end |".into(), "".into()], "-P").unwrap();
         assert_eq!(patterns.len(), 4);
         assert!(patterns[0].matches(" leading"));
         assert!(patterns[1].matches("|name"));
