@@ -1,10 +1,13 @@
 """Prepare the release draft, then publish it after cargo publish succeeds."""
 
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import sys
+import tempfile
+from contextlib import closing
 from pathlib import Path
 
 repo = os.environ["GITHUB_REPOSITORY"]
@@ -137,10 +140,45 @@ def publish():
     api(f"{releases}/{release_id}", "-X", "PATCH", "-F", "draft=false")
 
 
+def check_crate():
+    version = tag.removeprefix("v")
+    with closing(http.client.HTTPSConnection("crates.io", timeout=30)) as registry:
+        registry.request(
+            "GET", f"/api/v1/crates/rust_tree/{version}",
+            headers={"User-Agent": f"rust_tree release (https://github.com/{repo})"},
+        )
+        response = registry.getresponse()
+        if response.status == 404:
+            return
+        if response.status != 200:
+            sys.exit(f"Cannot check rust_tree {version} on crates.io (HTTP {response.status})")
+        published = json.load(response)["version"]
+
+    if (
+        published["crate"] != "rust_tree"
+        or published["num"] != version
+        or published["yanked"] is not False
+    ):
+        sys.exit(f"Unexpected or yanked crate for rust_tree {version}")
+    with tempfile.TemporaryDirectory() as target:
+        subprocess.run(
+            ["cargo", "package", "--locked", "--target-dir", target],
+            cwd=Path.cwd(), check=True, timeout=900,
+        )
+        package = Path(target, "package", f"rust_tree-{version}.crate")
+        if hashlib.sha256(package.read_bytes()).hexdigest() != published["checksum"]:
+            sys.exit(f"Published rust_tree {version} differs from the package for {commit}")
+    print(f"Verified rust_tree {version} on crates.io, skipping upload")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("published=true", file=output)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["draft"]:
         draft()
     elif sys.argv[1:] == ["publish"]:
         publish()
+    elif sys.argv[1:] == ["check-crate"]:
+        check_crate()
     else:
-        sys.exit("Usage: release.py draft|publish")
+        sys.exit("Usage: release.py draft|publish|check-crate")

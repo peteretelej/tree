@@ -50,6 +50,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - name: Check for a crate accepted on a previous attempt
+        if: github.run_attempt != '1'
+        id: crate
+        run: python3 scripts/release.py check-crate
       - name: Upload and verify draft assets
         id: draft
         env:
@@ -60,6 +64,7 @@ jobs:
           cd "$RUNNER_TEMP"
           python3 "$GITHUB_WORKSPACE/scripts/release.py" draft
       - name: Publish to crates.io
+        if: steps.crate.outputs.published != 'true'
         run: |
           test -n "$VERIFIED_DRAFT"
           cargo publish --locked

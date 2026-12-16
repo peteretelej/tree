@@ -226,7 +226,9 @@ git push origin v1.2.3
 
 GitHub Actions will automatically build binaries and publish to GitHub releases and crates.io.
 
-If a draft upload fails, re-run the failed jobs in the same workflow run. Each attempt to publish the crate resumes the workflow's draft and checks all 13 downloads. If only the final release publication fails after the crate is published, re-run just that failed job.
+If a draft upload or crate publication fails, re-run the failed jobs in the same workflow run. Each attempt checks all 13 downloads. If crates.io already accepted the version, the retry skips the upload only after confirming the version is still available and its checksum matches a fresh `cargo package --locked` build. A yanked version or checksum mismatch stops the release for investigation.
+
+If only the final GitHub release publication fails, re-run just that failed job.
 
 </details>
 
