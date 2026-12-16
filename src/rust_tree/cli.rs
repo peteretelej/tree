@@ -190,22 +190,23 @@ fn parse_patterns(values: &[String]) -> Result<Vec<Pattern>, String> {
             patterns.push(parse_glob_pattern("")?);
             continue;
         }
-        let mut in_class = false;
-        for part in value.split(|ch| match ch {
-            '[' => {
-                in_class = true;
-                false
+        let mut start = 0;
+        let mut chars = value.char_indices().peekable();
+        while let Some((index, ch)) = chars.next() {
+            if ch == '[' {
+                // A leading ] is literal, including after the optional negation.
+                chars.next_if(|&(_, c)| c == '!');
+                chars.next_if(|&(_, c)| c == ']');
+                chars.find(|&(_, c)| c == ']');
+            } else if ch == '|' {
+                if start < index {
+                    patterns.push(parse_glob_pattern(&value[start..index])?);
+                }
+                start = index + 1;
             }
-            ']' => {
-                in_class = false;
-                false
-            }
-            '|' => !in_class,
-            _ => false,
-        }) {
-            if !part.is_empty() {
-                patterns.push(parse_glob_pattern(part)?);
-            }
+        }
+        if start < value.len() {
+            patterns.push(parse_glob_pattern(&value[start..])?);
         }
     }
     Ok(patterns)
@@ -470,6 +471,21 @@ mod tests {
         let args = vec!["tree".to_string(), "--invalid-flag".to_string()];
         let result = run_with_args(args);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn literal_closing_bracket_keeps_pipes_inside_classes() {
+        for (value, negated) in [("[]|]*|*.rs", false), ("[!]|]*|*.rs", true)] {
+            let cli = Cli::try_parse_from(["tree", "-P", value, "-I", value]).unwrap();
+            let options = cli_to_options(&cli).unwrap();
+            for patterns in [options.pattern_glob, options.exclude_patterns] {
+                assert_eq!(patterns.len(), 2);
+                assert_eq!(patterns[0].matches("]x"), !negated);
+                assert_eq!(patterns[0].matches("|x"), !negated);
+                assert_eq!(patterns[0].matches("other"), negated);
+                assert!(patterns[1].matches("lib.rs"));
+            }
+        }
     }
 
     #[test]
