@@ -11,6 +11,10 @@ pub fn colorize(entry: &fs::DirEntry, text: &str) -> String {
     };
 
     let path = entry.path();
+    colorize_path(&path, file_type, text)
+}
+
+pub(crate) fn colorize_path(path: &Path, file_type: fs::FileType, text: &str) -> String {
     // Use is_executable crate for cross-platform check
     let is_exec = path.is_executable();
     let extension = path.extension().and_then(|ext| ext.to_str());

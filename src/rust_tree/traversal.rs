@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-use crate::rust_tree::display::{colorize, colorize_virtual_path};
+use crate::rust_tree::display::{colorize_path, colorize_virtual_path};
 use crate::rust_tree::icons::IconManager;
 // Conditionally import the permissions formatter only on Unix
 #[cfg(unix)]
@@ -85,68 +85,73 @@ fn format_date(time: SystemTime) -> String {
     }
 }
 
-fn should_skip_entry(
-    entry: &fs::DirEntry,
+struct EntryInfo {
+    path: std::path::PathBuf,
+    metadata: fs::Metadata,
+    targets_dir: bool,
+    children: Vec<EntryInfo>,
+}
+
+fn read_entry(
+    entry: fs::DirEntry,
     options: &TreeOptions,
     parent_matched: bool,
-    gitignore_rules: &GitignoreRules,
-    root_path: &Path,
-) -> std::io::Result<bool> {
+    rules: &GitignoreRules,
+    root: &Path,
+) -> io::Result<Option<EntryInfo>> {
+    let name = entry.file_name();
+    if !options.all_files && name.as_encoded_bytes().starts_with(b".") {
+        return Ok(None);
+    }
+    let name = name.to_string_lossy();
+    if options.exclude_patterns.iter().any(|p| p.matches(&name)) {
+        return Ok(None);
+    }
     let path = entry.path();
-    let file_name = path.file_name().and_then(|name| name.to_str());
-
-    let is_hidden = file_name.map(|name| name.starts_with('.')).unwrap_or(false);
-    if !options.all_files && is_hidden {
-        return Ok(true);
+    let file_type = entry.file_type()?;
+    if !rules.is_empty()
+        && rules.is_ignored(path.strip_prefix(root).unwrap_or(&path), file_type.is_dir())
+    {
+        return Ok(None);
     }
-
-    if !gitignore_rules.is_empty() {
-        let rel_path = path.strip_prefix(root_path).unwrap_or(&path);
-        let is_dir = entry.file_type()?.is_dir();
-        if gitignore_rules.is_ignored(rel_path, is_dir) {
-            return Ok(true);
+    if !file_type.is_dir()
+        && !parent_matched
+        && !options.pattern_glob.is_empty()
+        && !options.pattern_glob.iter().any(|p| p.matches(&name))
+    {
+        return Ok(None);
+    }
+    let targets_dir = file_type.is_dir() || (file_type.is_symlink() && path.is_dir());
+    if options.dir_only && !targets_dir {
+        return Ok(None);
+    }
+    let metadata = entry.metadata()?;
+    #[cfg(windows)]
+    if !options.all_files {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+            return Ok(None);
         }
     }
-
-    for exclude_pattern in &options.exclude_patterns {
-        if file_name.is_some_and(|name| exclude_pattern.matches(name)) {
-            return Ok(true);
-        }
-    }
-
-    if !path.is_dir() && !parent_matched && !options.pattern_glob.is_empty() {
-        let matches_any =
-            file_name.is_some_and(|name| options.pattern_glob.iter().any(|p| p.matches(name)));
-
-        if !matches_any {
-            return Ok(true);
-        }
-    }
-
-    if options.dir_only && !path.is_dir() {
-        return Ok(true);
-    }
-
-    Ok(false)
+    Ok(Some(EntryInfo {
+        path,
+        metadata,
+        targets_dir,
+        children: Vec::new(),
+    }))
 }
 
-// Helper struct to hold entry and its modification time
-struct EntryInfo {
-    entry: fs::DirEntry,
-    mod_time: io::Result<SystemTime>,
-}
-
-// Helper function to format a single line of the tree output
 fn format_entry_line(
-    entry: &fs::DirEntry,
+    info: &EntryInfo,
     options: &TreeOptions,
     indent_state: &[bool],
     is_last: bool,
-    icon_manager: &IconManager,
+    icon_manager: Option<&IconManager>,
 ) -> std::io::Result<String> {
-    let path = entry.path();
+    let path = &info.path;
     let mut line = String::new();
-    let metadata = entry.metadata()?; // Get metadata early, needed for permissions and potentially size/date/type
+    let metadata = &info.metadata;
     let file_type = metadata.file_type();
 
     // --- Permissions (optional, Unix only) ---
@@ -194,15 +199,15 @@ fn format_entry_line(
     let name_part = if options.full_path {
         path.display().to_string()
     } else {
-        entry.file_name().to_string_lossy().to_string()
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     };
 
     // Add icon if enabled
-    let display_name = if options.icons {
-        // `entry.metadata()` does not traverse symlinks, so `file_type` reports
-        // a link as neither file nor dir. Resolve through the link instead, or
-        // a symlink to a directory draws the file icon.
-        let icon = icon_manager.get_icon_for_path(&path);
+    let display_name = if let Some(icon_manager) = icon_manager {
+        let icon = icon_manager.get_icon_for_entry(path, info.targets_dir);
         format!("{icon} {name_part}")
     } else {
         name_part
@@ -211,7 +216,7 @@ fn format_entry_line(
     let colored_name = if options.no_color || !options.color {
         display_name
     } else {
-        colorize(entry, &display_name)
+        colorize_path(path, file_type, &display_name)
     };
     line.push_str(&colored_name);
 
@@ -263,8 +268,7 @@ fn format_entry_line(
             Err(e) => {
                 eprintln!(
                     "Warning: Could not get modification date for {:?}: {}",
-                    entry.path(),
-                    e
+                    path, e
                 );
             }
         }
@@ -280,34 +284,12 @@ fn has_pattern_filter(options: &TreeOptions) -> bool {
     !options.pattern_glob.is_empty() || !options.exclude_patterns.is_empty()
 }
 
-fn should_skip_dir_recursion(path: &Path, depth: usize, options: &TreeOptions) -> bool {
-    if options
-        .level
-        .is_some_and(|max_level| (depth + 1) >= max_level as usize)
-    {
-        return true;
-    }
-    if let Some(limit) = options.file_limit {
-        match fs::read_dir(path) {
-            Ok(reader) => {
-                if reader.count() > limit as usize {
-                    return true;
-                }
-            }
-            Err(e) => {
-                eprintln!("Warning: Could not read directory {path:?} to check filelimit: {e}");
-            }
-        }
-    }
-    false
-}
-
 fn dir_matches_pattern(path: &Path, options: &TreeOptions) -> bool {
     if !options.match_dirs {
         return false;
     }
 
-    let name = match path.file_name().and_then(|n| n.to_str()) {
+    let name = match path.file_name().map(|n| n.to_string_lossy()) {
         Some(n) => n,
         None => return false,
     };
@@ -315,7 +297,7 @@ fn dir_matches_pattern(path: &Path, options: &TreeOptions) -> bool {
     options
         .pattern_glob
         .iter()
-        .any(|pattern| pattern.matches(name))
+        .any(|pattern| pattern.matches(&name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -331,215 +313,199 @@ pub fn traverse_directory<P: AsRef<Path>, W: Write>(
     parent_matched: bool,
     gitignore_rules: &GitignoreRules,
 ) -> std::io::Result<bool> {
-    // --- 1. Read and Pre-process Directory Entries ---
-    let read_dir_result = fs::read_dir(current_path);
-    let mut entries_info: Vec<EntryInfo> = match read_dir_result {
-        Ok(reader) => reader
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                match should_skip_entry(
-                    entry,
-                    options,
-                    parent_matched,
-                    gitignore_rules,
-                    root_path.as_ref(),
-                ) {
-                    Ok(skip) => !skip,
-                    Err(e) => {
-                        eprintln!(
-                            "Warning: Could not apply filters to entry {:?}: {}",
-                            entry.path(),
-                            e
-                        );
-                        false
-                    }
-                }
-            })
-            .map(|entry| {
-                // Get metadata/mod_time needed for sorting
-                let mod_time = entry.metadata().and_then(|m| m.modified());
-                if let Err(e) = &mod_time {
-                    eprintln!(
-                        "Warning: Could not get metadata/mod_time for {:?}: {}",
-                        entry.path(),
-                        e
-                    );
-                }
-                EntryInfo { entry, mod_time }
-            })
-            .collect(),
-        Err(e) => {
-            eprintln!("Error reading directory {current_path:?}: {e}");
-            return Err(e);
-        }
+    let walk = Walk {
+        root: root_path.as_ref(),
+        options,
+        icons: options.icons.then_some(icon_manager),
     };
+    walk.run(
+        writer,
+        current_path,
+        depth,
+        stats,
+        indent_state,
+        parent_matched,
+        gitignore_rules,
+    )
+}
 
-    // --- 2. Sort Entries ---
-    if options.dirs_first {
-        // Partition into directories and files, handling potential file_type errors
-        let (mut dirs, mut files): (Vec<EntryInfo>, Vec<EntryInfo>) =
-            std::mem::take(&mut entries_info)
-                .into_iter()
-                .partition(|info| {
-                    // Treat entries where file_type fails as non-directories
-                    info.entry
-                        .file_type()
-                        .map(|ft| ft.is_dir())
-                        .unwrap_or(false)
-                });
+struct Walk<'a> {
+    root: &'a Path,
+    options: &'a TreeOptions,
+    icons: Option<&'a IconManager>,
+}
 
-        // Define the comparison logic based on sort_by_time
-        let sort_comparison = |a: &EntryInfo, b: &EntryInfo| {
-            if options.sort_by_time {
-                let time_a = a.mod_time.as_ref().unwrap_or(&SystemTime::UNIX_EPOCH);
-                let time_b = b.mod_time.as_ref().unwrap_or(&SystemTime::UNIX_EPOCH);
-                time_a
-                    .cmp(time_b)
-                    .then_with(|| a.entry.file_name().cmp(&b.entry.file_name()))
-            } else {
-                a.entry.file_name().cmp(&b.entry.file_name())
-            }
-        };
-
-        // Sort directories and files independently
-        dirs.sort_by(sort_comparison);
-        files.sort_by(sort_comparison);
-
-        // Apply reverse if needed
-        if options.reverse {
-            dirs.reverse();
-            files.reverse();
-        }
-
-        // Combine back, dirs first
-        entries_info = dirs;
-        entries_info.append(&mut files);
-    } else {
-        // Original sorting logic if dirs_first is not enabled
-        if options.sort_by_time {
-            entries_info.sort_by(|a, b| {
-                let time_a = a.mod_time.as_ref().unwrap_or(&SystemTime::UNIX_EPOCH);
-                let time_b = b.mod_time.as_ref().unwrap_or(&SystemTime::UNIX_EPOCH);
-                time_a
-                    .cmp(time_b)
-                    .then_with(|| a.entry.file_name().cmp(&b.entry.file_name()))
-            });
-        } else {
-            entries_info.sort_by_key(|info| info.entry.file_name().to_owned());
-        }
-        if options.reverse {
-            entries_info.reverse();
-        }
+impl Walk<'_> {
+    fn prune(&self) -> bool {
+        self.options.prune
+            && !self.options.dir_only
+            && (has_pattern_filter(self.options) || self.options.gitignore)
     }
 
-    let prune_mode = options.prune && has_pattern_filter(options) && !options.dir_only;
-    let mut found_content = false;
-
-    let surviving: Vec<bool> = if prune_mode {
-        entries_info
-            .iter()
-            .map(|info| {
-                let path = info.entry.path();
-                if info.entry.file_type()?.is_dir() {
-                    let skip = should_skip_dir_recursion(&path, depth, options);
-                    let child_matched = dir_matches_pattern(&path, options);
-                    let has_content = if skip {
-                        false
-                    } else {
-                        let probe_rules;
-                        let probe_rules_ref = if options.gitignore {
-                            match gitignore_rules.extend_with_dir(&path, root_path.as_ref()) {
-                                Some(rules) => {
-                                    probe_rules = rules;
-                                    &probe_rules
-                                }
-                                None => gitignore_rules,
-                            }
-                        } else {
-                            gitignore_rules
-                        };
-                        let mut probe_stats = (0u64, 0u64);
-                        traverse_directory(
-                            &mut io::sink(),
-                            root_path.as_ref(),
-                            &path,
-                            options,
-                            depth + 1,
-                            &mut probe_stats,
-                            &[],
-                            icon_manager,
-                            child_matched,
-                            probe_rules_ref,
-                        )?
-                    };
-                    Ok(has_content || child_matched)
-                } else {
-                    Ok(true)
-                }
-            })
-            .collect::<std::io::Result<_>>()?
-    } else {
-        vec![true; entries_info.len()]
-    };
-
-    let surviving_count = surviving.iter().filter(|&&f| f).count();
-    let mut emit_idx = 0;
-
-    for (index, info) in entries_info.into_iter().enumerate() {
-        if !surviving[index] {
-            continue;
+    fn raw_entries(&self, path: &Path, depth: usize) -> io::Result<Vec<fs::DirEntry>> {
+        let reader = fs::read_dir(path)?;
+        if self
+            .options
+            .level
+            .is_some_and(|limit| depth >= limit as usize)
+        {
+            return Ok(Vec::new());
         }
-        let entry = info.entry;
-        let path = entry.path();
-        let is_last = emit_idx == surviving_count.saturating_sub(1);
-        emit_idx += 1;
+        let mut entries = Vec::new();
+        for (index, result) in (0u64..).zip(reader) {
+            if let Err(error) = &result {
+                eprintln!("Warning: Could not read entry in {path:?}: {error}");
+            }
+            if depth > 0 && self.options.file_limit.is_some_and(|limit| index >= limit) {
+                return Ok(Vec::new());
+            }
+            if let Ok(entry) = result {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
 
-        if entry.file_type()?.is_dir() {
-            let skip_recursion = should_skip_dir_recursion(&path, depth, options);
-            let child_parent_matched = dir_matches_pattern(&path, options);
+    fn prepare(
+        &self,
+        raw: Vec<fs::DirEntry>,
+        depth: usize,
+        matched: bool,
+        rules: &GitignoreRules,
+    ) -> io::Result<Vec<EntryInfo>> {
+        let options = self.options;
+        let mut entries = Vec::new();
+        for entry in raw {
+            if let Some(info) = read_entry(entry, options, matched, rules, self.root)? {
+                entries.push(info);
+            }
+        }
+        entries.sort_by(|a, b| {
+            if options.dirs_first && a.targets_dir != b.targets_dir {
+                return b.targets_dir.cmp(&a.targets_dir);
+            }
+            let by_name = || a.path.file_name().cmp(&b.path.file_name());
+            let order = if options.sort_by_time {
+                let time = |info: &EntryInfo| info.metadata.modified().unwrap_or(UNIX_EPOCH);
+                time(a).cmp(&time(b)).then_with(by_name)
+            } else {
+                by_name()
+            };
+            if options.reverse {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        if self.prune() {
+            for info in &mut entries {
+                if info.metadata.is_dir() {
+                    info.children = self.children(&info.path, depth, rules)?.0;
+                }
+            }
+            entries.retain(|info| {
+                !info.metadata.is_dir()
+                    || !info.children.is_empty()
+                    || dir_matches_pattern(&info.path, options)
+            });
+        }
+        Ok(entries)
+    }
 
-            let line = format_entry_line(&entry, options, indent_state, is_last, icon_manager)?;
+    fn children(
+        &self,
+        path: &Path,
+        depth: usize,
+        rules: &GitignoreRules,
+    ) -> io::Result<(Vec<EntryInfo>, Option<GitignoreRules>)> {
+        if self
+            .options
+            .level
+            .is_some_and(|limit| depth + 1 >= limit as usize)
+        {
+            return Ok((Vec::new(), None));
+        }
+        let raw = self.raw_entries(path, depth + 1)?;
+        if raw.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        let nested = if self.options.gitignore {
+            rules.extend_with_dir(path, self.root)
+        } else {
+            None
+        };
+        let entries = self.prepare(
+            raw,
+            depth + 1,
+            dir_matches_pattern(path, self.options),
+            nested.as_ref().unwrap_or(rules),
+        )?;
+        Ok((entries, nested))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &self,
+        writer: &mut impl Write,
+        path: &Path,
+        depth: usize,
+        stats: &mut (u64, u64),
+        indent: &[bool],
+        matched: bool,
+        rules: &GitignoreRules,
+    ) -> io::Result<bool> {
+        let raw = self.raw_entries(path, depth)?;
+        let entries = self.prepare(raw, depth, matched, rules)?;
+        let found = !entries.is_empty();
+        self.emit(writer, entries, depth, stats, &mut indent.to_vec(), rules)?;
+        Ok(found)
+    }
+
+    fn emit(
+        &self,
+        writer: &mut impl Write,
+        entries: Vec<EntryInfo>,
+        depth: usize,
+        stats: &mut (u64, u64),
+        indent: &mut Vec<bool>,
+        rules: &GitignoreRules,
+    ) -> io::Result<()> {
+        let count = entries.len();
+        for (i, info) in entries.into_iter().enumerate() {
+            let last = i + 1 == count;
+            let line = format_entry_line(&info, self.options, indent, last, self.icons)?;
             writeln!(writer, "{line}")?;
-            stats.0 += 1;
-            found_content = true;
-
-            if !skip_recursion {
-                let child_rules;
-                let child_rules_ref = if options.gitignore {
-                    match gitignore_rules.extend_with_dir(&path, root_path.as_ref()) {
-                        Some(rules) => {
-                            child_rules = rules;
-                            &child_rules
-                        }
-                        None => gitignore_rules,
-                    }
-                } else {
-                    gitignore_rules
-                };
-                let mut next_indent_state = indent_state.to_vec();
-                next_indent_state.push(is_last);
-                traverse_directory(
+            if info.targets_dir {
+                stats.0 += 1;
+            } else {
+                stats.1 += 1;
+            }
+            if !info.metadata.is_dir()
+                || self
+                    .options
+                    .level
+                    .is_some_and(|limit| depth + 1 >= limit as usize)
+            {
+                continue;
+            }
+            indent.push(last);
+            if self.prune() {
+                self.emit(writer, info.children, depth + 1, stats, indent, rules)?;
+            } else {
+                let (children, nested) = self.children(&info.path, depth, rules)?;
+                self.emit(
                     writer,
-                    root_path.as_ref(),
-                    &path,
-                    options,
+                    children,
                     depth + 1,
                     stats,
-                    &next_indent_state,
-                    icon_manager,
-                    child_parent_matched,
-                    child_rules_ref,
+                    indent,
+                    nested.as_ref().unwrap_or(rules),
                 )?;
             }
-        } else {
-            let line = format_entry_line(&entry, options, indent_state, is_last, icon_manager)?;
-            writeln!(writer, "{line}")?;
-            stats.1 += 1;
-            found_content = true;
+            indent.pop();
         }
+        Ok(())
     }
-
-    Ok(found_content)
 }
 
 pub fn list_directory<P: AsRef<Path>>(path: P, options: &TreeOptions) -> std::io::Result<()> {
@@ -652,20 +618,20 @@ fn list_from_filesystem_with_writer<W: Write>(
     mut writer: W,
 ) -> std::io::Result<()> {
     let display_path = if options.full_path {
-        current_path.canonicalize()?.display().to_string()
+        current_path.display().to_string()
     } else {
         current_path
             .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(".")
-            .to_string()
+            .unwrap_or(current_path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
     };
     writeln!(writer, "{display_path}")?;
 
     let mut stats = (0, 0); // (directories, files)
 
     // Create icon manager if icons are enabled
-    let icon_manager = IconManager::new();
+    let icon_manager = options.icons.then(IconManager::new);
 
     let gitignore_rules = if options.gitignore {
         GitignoreRules::load_for_root(current_path)
@@ -673,15 +639,17 @@ fn list_from_filesystem_with_writer<W: Write>(
         GitignoreRules::new()
     };
 
-    traverse_directory(
+    Walk {
+        root: current_path,
+        options,
+        icons: icon_manager.as_ref(),
+    }
+    .run(
         &mut writer,
         current_path,
-        current_path,
-        options,
         0,
         &mut stats,
         &[],
-        &icon_manager,
         false,
         &gitignore_rules,
     )?;
@@ -719,11 +687,8 @@ fn display_virtual_tree_with_writer<W: Write>(
 
     // Build hierarchy
     let mut children: HashMap<String, Vec<&FileEntry>> = HashMap::new();
-    let mut all_entries: HashMap<String, &FileEntry> = HashMap::new();
 
     for entry in &virtual_tree.entries {
-        all_entries.insert(entry.path.clone(), entry);
-
         if entry.path.is_empty() {
             continue;
         }
@@ -761,7 +726,7 @@ fn display_virtual_tree_with_writer<W: Write>(
     let mut stats = (0, 0); // (directories, files)
 
     // Create icon manager
-    let icon_manager = IconManager::new();
+    let icon_manager = options.icons.then(IconManager::new);
 
     // Display tree starting from root
     if let Some(root_children) = children.get("") {
@@ -771,10 +736,7 @@ fn display_virtual_tree_with_writer<W: Write>(
             &children,
             options,
             &mut stats,
-            &[],
-            0,
-            &icon_manager,
-            false,
+            icon_manager.as_ref(),
         )?;
     }
 
@@ -809,118 +771,76 @@ fn virtual_children<'a, 'b>(
 ) -> Option<&'a [&'b FileEntry]> {
     let children = all_children.get(&entry.path)?;
     match options.file_limit {
-        Some(limit) if children.len() > limit as usize => None,
+        Some(limit) if children.len() as u64 > limit => None,
         _ => Some(children),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn collect_virtual_entries<'a>(
+    entries: &[&'a FileEntry],
+    all_children: &std::collections::HashMap<String, Vec<&'a FileEntry>>,
+    options: &TreeOptions,
+    depth: usize,
+    matched: bool,
+    visible: &mut Vec<(&'a FileEntry, usize, bool)>,
+) -> io::Result<()> {
+    if options.level.is_some_and(|limit| depth >= limit as usize) {
+        return Ok(());
+    }
+    let prune = options.prune && has_pattern_filter(options) && !options.dir_only;
+    let mut previous: Option<usize> = None;
+    for &entry in entries {
+        if should_skip_virtual_entry(entry, options, matched)? {
+            continue;
+        }
+        let index = visible.len();
+        visible.push((entry, depth, true));
+        if entry.is_dir {
+            let child_matched = dir_matches_pattern(Path::new(&entry.path), options);
+            if let Some(children) = virtual_children(entry, all_children, options) {
+                collect_virtual_entries(
+                    children,
+                    all_children,
+                    options,
+                    depth + 1,
+                    child_matched,
+                    visible,
+                )?;
+            }
+            if prune && !child_matched && visible.len() == index + 1 {
+                visible.pop();
+                continue;
+            }
+        }
+        if let Some(sibling) = previous.replace(index) {
+            visible[sibling].2 = false;
+        }
+    }
+    Ok(())
+}
+
 fn display_virtual_entries<W: Write>(
     writer: &mut W,
     entries: &[&FileEntry],
     all_children: &std::collections::HashMap<String, Vec<&FileEntry>>,
     options: &TreeOptions,
     stats: &mut (u32, u32),
-    indent_state: &[bool],
-    depth: usize,
-    icon_manager: &IconManager,
-    parent_matched: bool,
-) -> std::io::Result<bool> {
-    if options
-        .level
-        .is_some_and(|max_level| depth >= max_level as usize)
-    {
-        return Ok(false);
-    }
-
-    let prune_mode = options.prune && has_pattern_filter(options) && !options.dir_only;
-    let mut found_content = false;
-
-    let surviving: Vec<bool> = entries
-        .iter()
-        .map(|entry| {
-            if entry.is_dir && prune_mode {
-                if should_skip_virtual_entry(entry, options, parent_matched)? {
-                    return Ok(false);
-                }
-                let _filename = if let Some(pos) = entry.path.rfind('/') {
-                    &entry.path[pos + 1..]
-                } else {
-                    &entry.path
-                };
-                let path = Path::new(&entry.path);
-                let child_matched = dir_matches_pattern(path, options);
-                let has_content =
-                    if let Some(children) = virtual_children(entry, all_children, options) {
-                        let mut probe_stats = (0u32, 0u32);
-                        display_virtual_entries(
-                            &mut io::sink(),
-                            children,
-                            all_children,
-                            options,
-                            &mut probe_stats,
-                            &[],
-                            depth + 1,
-                            icon_manager,
-                            child_matched,
-                        )?
-                    } else {
-                        false
-                    };
-                Ok(has_content || child_matched)
-            } else {
-                let should_skip = should_skip_virtual_entry(entry, options, parent_matched)?;
-                Ok(!should_skip)
-            }
-        })
-        .collect::<std::io::Result<_>>()?;
-
-    let surviving_count = surviving.iter().filter(|&&f| f).count();
-    let mut emit_idx = 0;
-
-    for (i, entry) in entries.iter().enumerate() {
-        if !surviving[i] {
-            continue;
-        }
-        let is_last = emit_idx == surviving_count.saturating_sub(1);
-        emit_idx += 1;
-
+    icons: Option<&IconManager>,
+) -> io::Result<()> {
+    let mut visible = Vec::new();
+    collect_virtual_entries(entries, all_children, options, 0, false, &mut visible)?;
+    let mut indent = Vec::new();
+    for (entry, depth, last) in visible {
+        indent.truncate(depth);
+        display_virtual_entry(writer, entry, options, &indent, last, icons)?;
         if entry.is_dir {
-            let _filename = if let Some(pos) = entry.path.rfind('/') {
-                &entry.path[pos + 1..]
-            } else {
-                &entry.path
-            };
-            let path = Path::new(&entry.path);
-            let child_parent_matched = dir_matches_pattern(path, options);
-
             stats.0 += 1;
-            display_virtual_entry(writer, entry, options, indent_state, is_last, icon_manager)?;
-            found_content = true;
-
-            if let Some(children) = virtual_children(entry, all_children, options) {
-                let mut new_indent_state = indent_state.to_vec();
-                new_indent_state.push(!is_last);
-                display_virtual_entries(
-                    writer,
-                    children,
-                    all_children,
-                    options,
-                    stats,
-                    &new_indent_state,
-                    depth + 1,
-                    icon_manager,
-                    child_parent_matched,
-                )?;
-            }
+            indent.push(!last);
         } else {
             stats.1 += 1;
-            display_virtual_entry(writer, entry, options, indent_state, is_last, icon_manager)?;
-            found_content = true;
         }
     }
-
-    Ok(found_content)
+    Ok(())
 }
 
 fn display_virtual_entry<W: Write>(
@@ -929,7 +849,7 @@ fn display_virtual_entry<W: Write>(
     options: &TreeOptions,
     indent_state: &[bool],
     is_last: bool,
-    icon_manager: &IconManager,
+    icon_manager: Option<&IconManager>,
 ) -> std::io::Result<()> {
     // Build prefix
     let mut prefix = String::new();
@@ -964,7 +884,7 @@ fn display_virtual_entry<W: Write>(
     };
 
     // Add icon if enabled
-    if options.icons {
+    if let Some(icon_manager) = icon_manager {
         let path = Path::new(&entry.path);
         let icon = icon_manager.get_icon_for_entry(path, entry.is_dir);
         display_name = format!("{icon} {display_name}");
@@ -1031,9 +951,5 @@ fn should_skip_virtual_entry(
         }
     }
 
-    if options.dir_only && !entry.is_dir {
-        return Ok(true);
-    }
-
-    Ok(false)
+    Ok(options.dir_only)
 }
