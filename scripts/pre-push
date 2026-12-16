@@ -1,40 +1,67 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "Running pre-push checks..."
+run_checks() {
+    echo "Running pre-push checks..."
 
-# Match the CI environment.
-export CARGO_TERM_COLOR=always
-export RUSTFLAGS="-D warnings"
+    # Match the CI environment.
+    export CARGO_TERM_COLOR=always
+    export RUSTFLAGS="-D warnings"
 
-echo "→ Running cargo fmt..."
-if ! cargo fmt --check; then
-    echo ""
-    echo "❌ Code formatting issues found! To fix them, run:"
-    echo "   cargo fmt"
-    exit 1
+    echo "→ Running cargo fmt..."
+    if ! cargo fmt --check; then
+        echo ""
+        echo "❌ Code formatting issues found! To fix them, run:"
+        echo "   cargo fmt"
+        exit 1
+    fi
+
+    echo "→ Running clippy..."
+    if ! cargo clippy --locked --all-targets --all-features -- -D warnings; then
+        echo ""
+        echo "❌ Clippy failed! To fix issues automatically, run:"
+        echo "   cargo clippy --fix --all-targets --all-features --allow-dirty --allow-staged -- -D warnings"
+        exit 1
+    fi
+
+    echo "→ Running tests..."
+    if ! cargo test --all-targets --all-features --locked --verbose; then
+        echo ""
+        echo "❌ Tests failed! Fix the failing tests and try again."
+        exit 1
+    fi
+
+    echo "→ Running doctests..."
+    if ! cargo test --doc --all-features --locked --verbose; then
+        echo ""
+        echo "❌ Doctests failed! Fix the failing documentation examples and try again."
+        exit 1
+    fi
+
+    echo "✓ All pre-push checks passed!"
+}
+
+if (( $# == 0 )); then
+    run_checks
+    exit 0
 fi
 
-echo "→ Running clippy..."
-if ! cargo clippy --locked --all-targets --all-features -- -D warnings; then
-    echo ""
-    echo "❌ Clippy failed! To fix issues automatically, run:"
-    echo "   cargo clippy --fix --all-targets --all-features --allow-dirty --allow-staged -- -D warnings"
-    exit 1
-fi
+check_commit() (
+    local snapshot
+    snapshot=$(mktemp -d)
+    trap 'rm -rf -- "$snapshot"' EXIT
+    git archive "$1" | tar -x -C "$snapshot"
+    cd "$snapshot"
+    run_checks </dev/null
+)
 
-echo "→ Running tests..."
-if ! cargo test --all-targets --all-features --locked --verbose; then
-    echo ""
-    echo "❌ Tests failed! Fix the failing tests and try again."
-    exit 1
-fi
-
-echo "→ Running doctests..."
-if ! cargo test --doc --all-features --locked --verbose; then
-    echo ""
-    echo "❌ Doctests failed! Fix the failing documentation examples and try again."
-    exit 1
-fi
-
-echo "✓ All pre-push checks passed!"
+checked=" "
+while read -r local_ref oid remote_ref remote_oid; do
+    [[ $oid =~ ^0+$ ]] && continue
+    commit=$(git rev-parse --verify "$oid^{commit}")
+    if [[ $checked != *" $commit "* ]]; then
+        echo "Checking $local_ref ($commit)"
+        check_commit "$commit"
+        checked+="$commit "
+    fi
+done
