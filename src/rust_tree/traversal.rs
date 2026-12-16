@@ -111,7 +111,7 @@ fn read_entry(
     let path = entry.path();
     let file_type = match lookup_type(entry) {
         Ok(file_type) => file_type,
-        Err(error) if !rules.is_empty() => {
+        Err(error) if options.dir_only || !rules.is_empty() => {
             eprintln!("Warning: Could not get file type for {path:?}: {error}");
             return Ok(None);
         }
@@ -974,17 +974,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_ignore_filter_type_errors_skip_the_entry() {
+    fn type_lookup_errors_skip_entries_with_ignore_rules_or_dir_only() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
         fs::write(path.join(".gitignore"), "*.log").unwrap();
         fs::write(path.join("unreadable"), "").unwrap();
-        fs::write(path.join("sibling"), "").unwrap();
+        fs::create_dir(path.join("sibling")).unwrap();
         let rules = GitignoreRules::load_for_root(path);
-        let options = TreeOptions {
-            gitignore: true,
-            ..Default::default()
-        };
+        let empty = GitignoreRules::new();
         let lookup = |entry: &fs::DirEntry| {
             if entry.file_name() == "unreadable" {
                 Err(io::ErrorKind::PermissionDenied.into())
@@ -992,22 +989,38 @@ mod tests {
                 entry.file_type()
             }
         };
-        let mut visible = Vec::new();
-        for entry in fs::read_dir(path).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_name() == "unreadable" {
-                let empty = GitignoreRules::new();
-                let result = read_entry(&entry, &options, false, &empty, path, lookup);
-                assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
+        let ignore = TreeOptions {
+            gitignore: true,
+            ..Default::default()
+        };
+        let directories = TreeOptions {
+            dir_only: true,
+            ..Default::default()
+        };
+        for (options, rules) in [(&ignore, &rules), (&directories, &empty)] {
+            let mut visible = Vec::new();
+            for entry in fs::read_dir(path).unwrap() {
+                let entry = entry.unwrap();
+                let info = read_entry(&entry, options, false, rules, path, lookup).unwrap();
+                if let Some(info) = info {
+                    visible.push(info.path);
+                }
             }
-            if let Some(info) = read_entry(&entry, &options, false, &rules, path, lookup).unwrap() {
-                visible.push(info.path);
-            }
-        }
-        assert_eq!(visible, [path.join("sibling")]);
+            assert_eq!(visible, [path.join("sibling")]);
 
-        assert!(list_directory_as_string(path.join("missing"), &options).is_err());
-        let mut full = &mut [][..];
-        assert!(list_from_filesystem_with_writer(path, &options, &mut full).is_err());
+            assert!(list_directory_as_string(path.join("missing"), options).is_err());
+            let mut full = &mut [][..];
+            assert!(list_from_filesystem_with_writer(path, options, &mut full).is_err());
+        }
+
+        let unreadable = fs::read_dir(path)
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| entry.file_name() == "unreadable")
+            .unwrap();
+        for options in [&TreeOptions::default(), &ignore] {
+            let result = read_entry(&unreadable, options, false, &empty, path, lookup);
+            assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
+        }
     }
 }
