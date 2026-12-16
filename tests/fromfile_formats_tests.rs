@@ -476,6 +476,35 @@ fn archive_names_retain_spaces_and_summary_words() {
 }
 
 #[test]
+fn headerless_archive_detection_skips_empty_lines_only() {
+    let row = "-rw-r--r-- me/staff 12 2025-12-09 15:20:00 note.txt";
+    let entries = parse_file_listing(vec![String::new(), row.into(), String::new()]);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "note.txt");
+    assert_eq!(entries[0].size, Some(12));
+
+    let plain = parse_file_listing(vec![row.into(), "   ".into()]);
+    assert!(plain.iter().any(|e| e.path == "   "));
+    assert!(plain.iter().all(|e| e.size.is_none()));
+}
+
+#[test]
+fn fractional_seconds_are_specific_to_gnu_tar() {
+    use rust_tree::rust_tree::fromfile::{parse_tar_verbose_line, parse_zip_simple_line};
+    let row = |time: &str| format!("-rw-r--r-- me/staff 12 2025-12-09 {time} two  words");
+    for time in ["15:20", "15:20:00", "15:20:00.1", "15:20:00.123456789"] {
+        let entries = parse_file_listing(vec![row(time)]);
+        assert_eq!(entries.len(), 1, "{time}");
+        assert_eq!(entries[0].path, "two  words");
+        assert_eq!(entries[0].size, Some(12));
+    }
+    for time in ["15:20.1", "15:20:00.", "15:20:00.a", "15:20:00.1.2"] {
+        assert!(parse_tar_verbose_line(&row(time)).is_none(), "{time}");
+    }
+    assert!(parse_zip_simple_line("12 2025-12-09 15:20:00.1 note.txt").is_none());
+}
+
+#[test]
 fn special_entries_and_plain_tar_names() {
     use rust_tree::rust_tree::fromfile::{parse_rar_line, parse_tar_line};
     for name in ["docs/readme", "lib/mod.rs", "-a"] {

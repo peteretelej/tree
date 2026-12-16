@@ -68,7 +68,10 @@ pub fn parse_file_listing(lines: Vec<String>) -> Vec<FileEntry> {
         parse_tar_verbose_line,
     ];
     for parse in parsers {
-        if lines.iter().all(|line| parse(line).is_some()) {
+        if lines
+            .iter()
+            .all(|line| line.is_empty() || parse(line).is_some())
+        {
             return collect_entries(lines, parse);
         }
     }
@@ -145,7 +148,7 @@ pub fn parse_tar_verbose_line(line: &str) -> Option<FileEntry> {
     let name_index = if bsd { 8 } else { 5 } + extra;
     if bsd {
         fields.get(name_index - 2)?.parse::<u8>().ok()?;
-    } else if !date_time(fields.get(name_index - 2)?, fields.get(name_index - 1)?) {
+    } else if !gnu_tar_date_time(fields.get(name_index - 2)?, fields.get(name_index - 1)?) {
         return None;
     }
     let name = &line[field_offset(line, name_index)?..];
@@ -196,6 +199,17 @@ pub fn parse_tar_simple_line(line: &str) -> Option<FileEntry> {
         is_dir,
         size: None,
     })
+}
+
+fn gnu_tar_date_time(date: &str, time: &str) -> bool {
+    let Some((whole, fraction)) = time.split_once('.') else {
+        return date_time(date, time);
+    };
+    whole.len() == 8
+        && whole.split(':').count() == 3
+        && !fraction.is_empty()
+        && fraction.bytes().all(|b| b.is_ascii_digit())
+        && date_time(date, whole)
 }
 
 fn date_time(date: &str, time: &str) -> bool {
