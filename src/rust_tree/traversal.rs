@@ -17,7 +17,7 @@ use crate::rust_tree::display::format_permissions_unix;
 use crate::rust_tree::fromfile::{
     build_virtual_tree, parse_file_listing, read_file_listing, FileEntry, VirtualTree,
 };
-use crate::rust_tree::gitignore::GitignoreRules;
+use crate::rust_tree::gitignore::{glob_text, GitignoreRules};
 use crate::rust_tree::options::TreeOptions;
 use crate::rust_tree::utils::bytes_to_human_readable;
 
@@ -93,22 +93,30 @@ struct EntryInfo {
 }
 
 fn read_entry(
-    entry: fs::DirEntry,
+    entry: &fs::DirEntry,
     options: &TreeOptions,
     parent_matched: bool,
     rules: &GitignoreRules,
     root: &Path,
+    lookup_type: impl FnOnce(&fs::DirEntry) -> io::Result<fs::FileType>,
 ) -> io::Result<Option<EntryInfo>> {
     let name = entry.file_name();
     if !options.all_files && name.as_encoded_bytes().starts_with(b".") {
         return Ok(None);
     }
-    let name = name.to_string_lossy();
+    let name = glob_text(&name);
     if options.exclude_patterns.iter().any(|p| p.matches(&name)) {
         return Ok(None);
     }
     let path = entry.path();
-    let file_type = entry.file_type()?;
+    let file_type = match lookup_type(entry) {
+        Ok(file_type) => file_type,
+        Err(error) if !rules.is_empty() => {
+            eprintln!("Warning: Could not get file type for {path:?}: {error}");
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
     if !rules.is_empty()
         && rules.is_ignored(path.strip_prefix(root).unwrap_or(&path), file_type.is_dir())
     {
@@ -289,7 +297,7 @@ fn dir_matches_pattern(path: &Path, options: &TreeOptions) -> bool {
         return false;
     }
 
-    let name = match path.file_name().map(|n| n.to_string_lossy()) {
+    let name = match path.file_name().map(glob_text) {
         Some(n) => n,
         None => return false,
     };
@@ -376,7 +384,14 @@ impl Walk<'_> {
         let options = self.options;
         let mut entries = Vec::new();
         for entry in raw {
-            if let Some(info) = read_entry(entry, options, matched, rules, self.root)? {
+            if let Some(info) = read_entry(
+                &entry,
+                options,
+                matched,
+                rules,
+                self.root,
+                fs::DirEntry::file_type,
+            )? {
                 entries.push(info);
             }
         }
@@ -952,4 +967,47 @@ fn should_skip_virtual_entry(
     }
 
     Ok(options.dir_only)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_ignore_filter_type_errors_skip_the_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        fs::write(path.join(".gitignore"), "*.log").unwrap();
+        fs::write(path.join("unreadable"), "").unwrap();
+        fs::write(path.join("sibling"), "").unwrap();
+        let rules = GitignoreRules::load_for_root(path);
+        let options = TreeOptions {
+            gitignore: true,
+            ..Default::default()
+        };
+        let lookup = |entry: &fs::DirEntry| {
+            if entry.file_name() == "unreadable" {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                entry.file_type()
+            }
+        };
+        let mut visible = Vec::new();
+        for entry in fs::read_dir(path).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name() == "unreadable" {
+                let empty = GitignoreRules::new();
+                let result = read_entry(&entry, &options, false, &empty, path, lookup);
+                assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
+            }
+            if let Some(info) = read_entry(&entry, &options, false, &rules, path, lookup).unwrap() {
+                visible.push(info.path);
+            }
+        }
+        assert_eq!(visible, [path.join("sibling")]);
+
+        assert!(list_directory_as_string(path.join("missing"), &options).is_err());
+        let mut full = &mut [][..];
+        assert!(list_from_filesystem_with_writer(path, &options, &mut full).is_err());
+    }
 }

@@ -1,4 +1,6 @@
 use glob::{MatchOptions, Pattern};
+use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,6 +23,22 @@ pub struct GitignoreRules {
     rules: Vec<GitignoreRule>,
 }
 
+pub(super) fn glob_text(name: &OsStr) -> Cow<'_, str> {
+    if let Some(text) = name.to_str() {
+        return Cow::Borrowed(text);
+    }
+    // NUL cannot occur in filenames. Wildcards can consume an invalid byte
+    // without also matching it as a literal Unicode replacement character.
+    let mut bytes = name.as_encoded_bytes().to_vec();
+    let mut rest = bytes.as_mut_slice();
+    while let Err(error) = std::str::from_utf8(rest) {
+        rest = &mut rest[error.valid_up_to()..];
+        rest[0] = 0;
+        rest = &mut rest[1..];
+    }
+    Cow::Owned(String::from_utf8(bytes).expect("all invalid bytes replaced"))
+}
+
 fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
     let mut trimmed = line;
     while let Some(before) = trimmed.strip_suffix(' ') {
@@ -29,7 +47,7 @@ fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
         }
         trimmed = before;
     }
-    if trimmed.is_empty() || trimmed.starts_with('#') {
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.contains('\0') {
         return None;
     }
 
@@ -56,15 +74,22 @@ fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
     } else {
         s
     };
-    let mut s = s.replace(r"\ ", " ");
-
     let anchored = has_leading_slash || s.contains('/');
-
+    let mut glob = String::new();
     if !anchored {
-        s = format!("**/{s}");
+        glob.push_str("**/");
     }
-
-    let pattern = Pattern::new(&s).ok()?;
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(escaped) = chars.next_if(|&c| c == '\\' || c == ' ') {
+                glob.push(escaped);
+                continue;
+            }
+        }
+        glob.push(ch);
+    }
+    let pattern = Pattern::new(&glob).ok()?;
 
     Some(GitignoreRule {
         pattern,
@@ -74,27 +99,38 @@ fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
     })
 }
 
-fn load_ignore_file(path: &Path, source_dir: &Path) -> Vec<GitignoreRule> {
+fn open_ignore_file(path: &Path) -> Option<(fs::File, u64)> {
     if !path.is_file() {
-        return Vec::new();
+        return None;
     }
-    let Ok(file) = fs::File::open(path) else {
+    let file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    metadata.is_file().then_some((file, metadata.len()))
+}
+
+fn read_ignore_file(
+    path: &Path,
+    mut open: impl FnMut(&Path) -> Option<(fs::File, u64)>,
+) -> Option<String> {
+    for _ in 0..2 {
+        let (file, size) = open(path)?;
+        let mut bytes = Vec::new();
+        // Check for growth before decoding, since the probe can split a UTF-8 character.
+        file.take(size.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 <= size {
+            return String::from_utf8(bytes).ok();
+        }
+    }
+    eprintln!("Warning: Skipping {path:?} because it kept growing while being read");
+    None
+}
+
+fn load_ignore_file(path: &Path, source_dir: &Path) -> Vec<GitignoreRule> {
+    let Some(content) = read_ignore_file(path, open_ignore_file) else {
         return Vec::new();
     };
-    let Ok(metadata) = file.metadata() else {
-        return Vec::new();
-    };
-    let mut content = String::new();
-    // Ignore a growing file rather than parse a partial rule.
-    if !metadata.is_file()
-        || file
-            .take(metadata.len().saturating_add(1))
-            .read_to_string(&mut content)
-            .is_err()
-        || content.len() as u64 > metadata.len()
-    {
-        return Vec::new();
-    }
     content
         .strip_prefix('\u{feff}')
         .unwrap_or(&content)
@@ -147,7 +183,8 @@ impl GitignoreRules {
             let Ok(match_path) = rel_path.strip_prefix(&rule.source_dir) else {
                 continue;
             };
-            if rule.pattern.matches_path_with(match_path, MATCH_OPTIONS) {
+            let text = glob_text(match_path.as_os_str());
+            if rule.pattern.matches_with(&text, MATCH_OPTIONS) {
                 ignored = !rule.negated;
             }
         }
@@ -391,6 +428,52 @@ mod tests {
         assert!(rule
             .pattern
             .matches_path_with(Path::new("src/generated"), MATCH_OPTIONS));
+    }
+
+    #[test]
+    fn growing_ignore_file_retries_once_before_skipping() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".ignore");
+        for keep_growing in [false, true] {
+            fs::write(&path, "*.log\n").unwrap();
+            let mut attempts = 0;
+            let content = read_ignore_file(&path, |path| {
+                use std::io::Write;
+                let snapshot = open_ignore_file(path)?;
+                attempts += 1;
+                if attempts == 1 || keep_growing {
+                    let mut writer = fs::OpenOptions::new().append(true).open(path).unwrap();
+                    writeln!(writer, "π.tmp").unwrap();
+                }
+                Some(snapshot)
+            });
+            assert_eq!(attempts, 2);
+            assert_eq!(
+                content.as_deref(),
+                (!keep_growing).then_some("*.log\nπ.tmp\n")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paired_backslashes_before_spaces() {
+        for (line, expected) in [
+            (r"x\ ", "x "),
+            (r"x\\ ", r"x\"),
+            (r"x\\\ ", r"x\ "),
+            (r"x\\\\ ", r"x\\"),
+            (r"x\\\ y", r"x\ y"),
+        ] {
+            let rule = parse_line(line, Path::new("")).unwrap();
+            for name in ["x ", r"x\", r"x\ ", r"x\\", r"x\\ ", r"x\ y"] {
+                assert_eq!(
+                    rule.pattern.matches(name),
+                    name == expected,
+                    "{line:?} {name:?}"
+                );
+            }
+        }
     }
 
     #[test]

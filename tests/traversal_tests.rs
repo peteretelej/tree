@@ -1665,6 +1665,12 @@ fn deep_pruning_keeps_only_the_final_matching_branch() {
     assert!(list_directory_as_string(root.path(), &options)
         .unwrap()
         .contains("0 directories, 0 files"));
+
+    options.level = None;
+    let unpruned = list_directory_as_string(root.path(), &options).unwrap();
+    assert!(unpruned.contains("└── z"));
+    assert!(unpruned.contains("keep.rs"));
+    assert!(unpruned.contains("26 directories, 1 file"));
 }
 
 #[test]
@@ -1721,6 +1727,39 @@ fn filter_non_utf8_filenames() {
         fs::write(root.path().join(std::ffi::OsStr::from_bytes(bytes)), "").unwrap();
     }
     assert_filtered_filenames(root.path(), "�.rs");
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn raw_filename_globs_distinguish_literal_replacement_characters() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempdir().unwrap();
+    let sub = root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join(std::ffi::OsStr::from_bytes(b"\xff.log")), "raw").unwrap();
+    fs::write(sub.join("�.log"), "literal").unwrap();
+    fs::write(root.path().join(".gitignore"), "*.log\n").unwrap();
+
+    let mut options = create_default_options();
+    options.gitignore = true;
+    options.print_size = true;
+    options.pattern_glob = vec![Pattern::new("*.log").unwrap()];
+    let list = |options: &TreeOptions| list_directory_as_string(root.path(), options).unwrap();
+    assert!(!list(&options).contains(".log"));
+
+    fs::write(sub.join(".gitignore"), "!/�.log\n").unwrap();
+    let output = list(&options);
+    assert!(output.contains("7B]"));
+    assert!(!output.contains("3B]"));
+
+    fs::write(sub.join(".gitignore"), "!/?.log\n/�.log\n").unwrap();
+    let output = list(&options);
+    assert!(output.contains("3B]"));
+    assert!(!output.contains("7B]"));
+    options.exclude_patterns = vec![Pattern::new("�.log").unwrap()];
+    assert!(list(&options).contains("3B]"));
+    options.pattern_glob = vec![Pattern::new("�.log").unwrap()];
+    assert!(!list(&options).contains(".log"));
 }
 
 fn assert_filtered_filenames(root: &std::path::Path, visible: &str) {
