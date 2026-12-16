@@ -1,5 +1,6 @@
 use glob::{MatchOptions, Pattern};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MATCH_OPTIONS: MatchOptions = MatchOptions {
@@ -13,7 +14,6 @@ struct GitignoreRule {
     pattern: Pattern,
     negated: bool,
     dir_only: bool,
-    anchored: bool,
     source_dir: PathBuf,
 }
 
@@ -22,7 +22,13 @@ pub struct GitignoreRules {
 }
 
 fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
-    let trimmed = line.trim_end();
+    let mut trimmed = line;
+    while let Some(before) = trimmed.strip_suffix(' ') {
+        if before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
+            break;
+        }
+        trimmed = before;
+    }
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
@@ -42,7 +48,15 @@ fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
         None => (false, s),
     };
 
-    let mut s = s.to_string();
+    if s.is_empty() {
+        return None;
+    }
+    let s = if s.starts_with(r"\!") || s.starts_with(r"\#") {
+        &s[1..]
+    } else {
+        s
+    };
+    let mut s = s.replace(r"\ ", " ");
 
     let anchored = has_leading_slash || s.contains('/');
 
@@ -56,17 +70,34 @@ fn parse_line(line: &str, source_dir: &Path) -> Option<GitignoreRule> {
         pattern,
         negated,
         dir_only,
-        anchored,
         source_dir: source_dir.to_path_buf(),
     })
 }
 
 fn load_ignore_file(path: &Path, source_dir: &Path) -> Vec<GitignoreRule> {
-    let content = match fs::read_to_string(path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
+    if !path.is_file() {
+        return Vec::new();
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return Vec::new();
     };
+    let Ok(metadata) = file.metadata() else {
+        return Vec::new();
+    };
+    let mut content = String::new();
+    // Ignore a growing file rather than parse a partial rule.
+    if !metadata.is_file()
+        || file
+            .take(metadata.len().saturating_add(1))
+            .read_to_string(&mut content)
+            .is_err()
+        || content.len() as u64 > metadata.len()
+    {
+        return Vec::new();
+    }
     content
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&content)
         .lines()
         .filter_map(|line| parse_line(line, source_dir))
         .collect()
@@ -113,13 +144,8 @@ impl GitignoreRules {
             if rule.dir_only && !is_dir {
                 continue;
             }
-            let match_path = if rule.anchored {
-                match rel_path.strip_prefix(&rule.source_dir) {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                }
-            } else {
-                rel_path
+            let Ok(match_path) = rel_path.strip_prefix(&rule.source_dir) else {
+                continue;
             };
             if rule.pattern.matches_path_with(match_path, MATCH_OPTIONS) {
                 ignored = !rule.negated;
@@ -162,7 +188,6 @@ mod tests {
         let rule = parse_line("*.log", Path::new("")).unwrap();
         assert!(!rule.negated);
         assert!(!rule.dir_only);
-        assert!(!rule.anchored);
         assert!(rule
             .pattern
             .matches_path_with(Path::new("foo.log"), MATCH_OPTIONS));
@@ -176,7 +201,6 @@ mod tests {
         let rule = parse_line("build/", Path::new("")).unwrap();
         assert!(!rule.negated);
         assert!(rule.dir_only);
-        assert!(!rule.anchored);
         assert!(rule
             .pattern
             .matches_path_with(Path::new("build"), MATCH_OPTIONS));
@@ -187,7 +211,6 @@ mod tests {
         let rule = parse_line("/build", Path::new("")).unwrap();
         assert!(!rule.negated);
         assert!(!rule.dir_only);
-        assert!(rule.anchored);
         assert!(rule
             .pattern
             .matches_path_with(Path::new("build"), MATCH_OPTIONS));
@@ -199,7 +222,6 @@ mod tests {
     #[test]
     fn parse_anchored_contains_slash() {
         let rule = parse_line("src/generated", Path::new("")).unwrap();
-        assert!(rule.anchored);
         assert!(rule
             .pattern
             .matches_path_with(Path::new("src/generated"), MATCH_OPTIONS));
@@ -213,7 +235,6 @@ mod tests {
         let rule = parse_line("!*.log", Path::new("")).unwrap();
         assert!(rule.negated);
         assert!(!rule.dir_only);
-        assert!(!rule.anchored);
     }
 
     #[test]
@@ -319,7 +340,8 @@ mod tests {
         let extended = root_rules.extend_with_dir(&child, dir.path()).unwrap();
         assert_eq!(extended.rules.len(), 2);
         assert!(extended.is_ignored(Path::new("foo.log"), false));
-        assert!(extended.is_ignored(Path::new("bar.tmp"), false));
+        assert!(!extended.is_ignored(Path::new("bar.tmp"), false));
+        assert!(extended.is_ignored(Path::new("sub/bar.tmp"), false));
     }
 
     #[test]
@@ -365,10 +387,25 @@ mod tests {
     #[test]
     fn anchored_dir_only_combined() {
         let rule = parse_line("src/generated/", Path::new("")).unwrap();
-        assert!(rule.anchored);
         assert!(rule.dir_only);
         assert!(rule
             .pattern
             .matches_path_with(Path::new("src/generated"), MATCH_OPTIONS));
+    }
+
+    #[test]
+    fn ignore_bom_empty_rules_and_escaped_literals() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(".ignore"),
+            "\u{feff}*.log\n!\n/\n\\#hash\n\\!bang\nend\\  \n",
+        )
+        .unwrap();
+        let rules = GitignoreRules::load_for_root(dir.path());
+        assert_eq!(rules.rules.len(), 4);
+        for name in ["foo.log", "#hash", "!bang", "end "] {
+            assert!(rules.is_ignored(Path::new(name), false), "{name:?}");
+        }
+        assert!(!rules.is_ignored(Path::new("end"), false));
     }
 }
