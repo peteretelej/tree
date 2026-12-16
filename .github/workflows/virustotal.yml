@@ -16,10 +16,11 @@ permissions:
 
 concurrency:
   group: virustotal-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   monitor:
+    timeout-minutes: 260
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -75,7 +76,9 @@ jobs:
         run: |
           python <<'PY'
           import hashlib
+          import http.client
           import json
+          import re
           import os
           import random
           import time
@@ -92,6 +95,12 @@ jobs:
           api_key = os.environ["VT_API_KEY"]
           last_request_at = 0.0
 
+          class NoRedirects(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirects)
+
           def request(method, url, *, body=None, content_type=None):
               global last_request_at
               for attempt in range(MAX_RETRIES + 1):
@@ -102,28 +111,28 @@ jobs:
                   if content_type:
                       headers["content-type"] = content_type
                   req = urllib.request.Request(url, data=body, headers=headers, method=method)
+                  delay = min(120, 2 ** attempt * 5)
                   try:
                       last_request_at = time.monotonic()
-                      with urllib.request.urlopen(req, timeout=90) as response:
-                          return json.load(response)
-                  except urllib.error.HTTPError as error:
-                      error_body = error.read().decode("utf-8", errors="replace")
                       try:
-                          error_code = json.loads(error_body).get("error", {}).get("code")
-                      except json.JSONDecodeError:
-                          error_code = None
-                      retryable = error.code in RETRYABLE_HTTP or error_code == "NotAvailableYet"
-                      if not retryable or attempt == MAX_RETRIES:
-                          raise RuntimeError(
-                              f"VirusTotal returned HTTP {error.code}: {error_body[:500]}"
-                          ) from error
-                      retry_after = error.headers.get("Retry-After")
-                      delay = float(retry_after) if retry_after and retry_after.isdigit() else min(120, 2 ** attempt * 5)
-                  except (TimeoutError, urllib.error.URLError) as error:
+                          with opener.open(req, timeout=90) as response:
+                              return json.load(response)
+                      except urllib.error.HTTPError as error:
+                          with error:
+                              if 300 <= error.code < 400:
+                                  raise RuntimeError("VirusTotal redirect refused")
+                              if error.code not in RETRYABLE_HTTP:
+                                  payload = json.load(error)
+                                  if payload.get("error", {}).get("code") != "NotAvailableYet":
+                                      raise RuntimeError(f"VirusTotal returned HTTP {error.code}")
+                              retry_after = error.headers.get("Retry-After")
+                              if retry_after and retry_after.isdigit():
+                                  delay = min(120, float(retry_after))
+                  except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError):
                       if attempt == MAX_RETRIES:
-                          raise RuntimeError(f"VirusTotal request failed: {error}") from error
-                      delay = min(120, 2 ** attempt * 5)
-                  time.sleep(delay + random.uniform(0, 2))
+                          raise
+                  if attempt < MAX_RETRIES:
+                      time.sleep(delay + random.uniform(0, 2))
               raise RuntimeError("VirusTotal retry loop ended unexpectedly")
 
           def upload(path):
@@ -152,7 +161,7 @@ jobs:
               raise RuntimeError("VirusTotal analysis did not complete within 30 minutes")
 
           def escape(value):
-              return str(value).replace("|", "\\|").replace("\n", " ")
+              return re.sub(r"[^A-Za-z0-9 .(),:_-]", " ", str(value))
 
           results = []
           detections = 0
@@ -170,6 +179,9 @@ jobs:
                   if malicious or suspicious:
                       verdict = f"detected ({malicious} malicious, {suspicious} suspicious)"
                       detections += 1
+                  elif not (int(stats.get("undetected", 0)) > 0 or int(stats.get("harmless", 0)) > 0):
+                      verdict = "inconclusive"
+                      errors += 1
                   engines = sorted(
                       result["engine_name"]
                       for result in analysis.get("results", {}).values()
@@ -178,7 +190,7 @@ jobs:
                   results.append((path.name, sha256, verdict, report_url, ", ".join(engines)))
               except Exception as error:
                   errors += 1
-                  results.append((path.name, sha256, f"error: {error}", report_url, ""))
+                  results.append((path.name, sha256, f"error: {type(error).__name__}", report_url, ""))
 
           lines = [
               "<!-- virustotal-monitoring:start -->",
@@ -192,7 +204,7 @@ jobs:
           for name, sha256, verdict, report_url, engines in results:
               result_text = escape(verdict)
               if engines:
-                  result_text += f" — {escape(engines)}"
+                  result_text += f" - {escape(engines)}"
               lines.append(f"| `{escape(name)}` | `{sha256}` | {result_text} | [View]({report_url}) |")
           lines += ["", "<!-- virustotal-monitoring:end -->", ""]
           markdown = "\n".join(lines)
@@ -205,7 +217,7 @@ jobs:
           PY
 
       - name: Update release notes
-        if: always() && steps.scan.outcome == 'success'
+        if: success() && steps.scan.outputs.errors == '0'
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release-body.md
           python <<'PY'
@@ -215,7 +227,9 @@ jobs:
           end = "<!-- virustotal-monitoring:end -->"
           body = Path("release-body.md").read_text(encoding="utf-8")
           results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
-          if start in body and end in body:
+          if start in body or end in body:
+              if body.count(start) != 1 or body.count(end) != 1 or body.index(start) > body.index(end):
+                  raise RuntimeError("Invalid monitoring markers in release notes")
               before, remainder = body.split(start, 1)
               _, after = remainder.split(end, 1)
               body = before.rstrip() + "\n\n" + results + after
