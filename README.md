@@ -205,12 +205,13 @@ For VS Code users, add this to your settings.json:
 <details>
 <summary>tree cli Release Process</summary>
 
-Update version in `Cargo.toml` and push a tag:
+Update the package version in `Cargo.toml`. Refresh `Cargo.lock` with stable Cargo and `Cargo-win7.lock` in a separate copy using Rust 1.75 and the Windows 7 build steps above. Keep the two lockfiles separate. Commit both and wait for CI to pass on the exact release commit before pushing its matching tag.
 
 ```bash
 # Update version in Cargo.toml to 1.2.3
-git add Cargo.toml
+git add Cargo.toml Cargo.lock Cargo-win7.lock
 git commit -m "version 1.2.3"
+# After CI passes on this commit
 git tag -a v1.2.3 -m "tree v1.2.3"
 git push origin v1.2.3
 ```
