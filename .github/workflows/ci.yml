@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -54,7 +55,7 @@ jobs:
 
   coverage:
     name: Coverage
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'branch'
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -83,7 +84,7 @@ jobs:
 
   release-build:
     name: Release Build
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'branch'
     needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
