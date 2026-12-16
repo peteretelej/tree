@@ -379,3 +379,30 @@ fn test_windows_path_with_multiple_space_segments() {
     assert!(paths.iter().any(|p| p.contains("dir dir dir")));
     assert!(paths.iter().any(|p| p.contains("directory directory")));
 }
+
+#[test]
+fn output_opens_only_after_input_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("listing");
+    std::fs::write(&out, "src/file.txt\n").unwrap();
+    for args in [vec!["--fromfile"], vec![]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
+            .args(args)
+            .arg("-o")
+            .arg(&out)
+            .arg(dir.path().join("missing"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "src/file.txt\n");
+    }
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
+        .args(["--fromfile", "-o"])
+        .arg(&out)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let rendered = std::fs::read_to_string(out).unwrap();
+    assert!(rendered.contains("file.txt") && rendered.contains("1 directory"));
+}

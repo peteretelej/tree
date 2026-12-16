@@ -602,7 +602,11 @@ pub fn list_directory_as_string<P: AsRef<Path>>(
     let mut buffer = Vec::new();
 
     if options.from_file {
-        list_from_input_with_writer(path.as_ref(), options, &mut buffer)?;
+        display_virtual_tree_with_writer(
+            load_listing(path.as_ref(), options)?,
+            options,
+            &mut buffer,
+        )?;
     } else {
         list_from_filesystem_with_writer(path.as_ref(), options, &mut buffer)?;
     }
@@ -625,22 +629,19 @@ fn create_writer(options: &TreeOptions) -> std::io::Result<Box<dyn Write>> {
 }
 
 fn list_from_input(input_path: &Path, options: &TreeOptions) -> std::io::Result<()> {
-    let writer = create_writer(options)?;
-    list_from_input_with_writer(input_path, options, writer)
+    let tree = load_listing(input_path, options)?;
+    display_virtual_tree_with_writer(tree, options, create_writer(options)?)
 }
 
-fn list_from_input_with_writer<W: Write>(
-    input_path: &Path,
-    options: &TreeOptions,
-    writer: W,
-) -> std::io::Result<()> {
+fn load_listing(input_path: &Path, options: &TreeOptions) -> io::Result<VirtualTree> {
     let lines = read_file_listing(input_path)?;
-    let entries = parse_file_listing(lines);
-    let virtual_tree = build_virtual_tree(entries, options);
-    display_virtual_tree_with_writer(virtual_tree, options, writer)
+    Ok(build_virtual_tree(parse_file_listing(lines), options))
 }
 
 fn list_from_filesystem(current_path: &Path, options: &TreeOptions) -> std::io::Result<()> {
+    if options.output_file.is_some() {
+        fs::read_dir(current_path)?;
+    }
     let writer = create_writer(options)?;
     list_from_filesystem_with_writer(current_path, options, writer)
 }
