@@ -68,25 +68,28 @@ fn colorize_entry_name(
 // --- Permissions Formatting (Unix only) ---
 #[cfg(unix)]
 pub fn format_permissions_unix(mode: u32, is_dir: bool) -> String {
-    let mut perms = String::with_capacity(10); // [drwxrwxrwx]
-
-    perms.push(if is_dir { 'd' } else { '-' });
-
-    // Owner permissions
-    perms.push(if mode & 0o400 != 0 { 'r' } else { '-' });
-    perms.push(if mode & 0o200 != 0 { 'w' } else { '-' });
-    perms.push(if mode & 0o100 != 0 { 'x' } else { '-' }); // Consider setuid/setgid later?
-
-    // Group permissions
-    perms.push(if mode & 0o040 != 0 { 'r' } else { '-' });
-    perms.push(if mode & 0o020 != 0 { 'w' } else { '-' });
-    perms.push(if mode & 0o010 != 0 { 'x' } else { '-' }); // Consider setgid later?
-
-    // Other permissions
-    perms.push(if mode & 0o004 != 0 { 'r' } else { '-' });
-    perms.push(if mode & 0o002 != 0 { 'w' } else { '-' });
-    perms.push(if mode & 0o001 != 0 { 'x' } else { '-' }); // Consider sticky bit later?
-
+    let mut perms = String::with_capacity(10);
+    perms.push(match mode & 0o170000 {
+        0o010000 => 'p',
+        0o020000 => 'c',
+        0o040000 => 'd',
+        0o060000 => 'b',
+        0o120000 => 'l',
+        0o140000 => 's',
+        0 if is_dir => 'd',
+        _ => '-',
+    });
+    for (shift, special, marker) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
+        let bits = mode >> shift;
+        perms.push(if bits & 4 != 0 { 'r' } else { '-' });
+        perms.push(if bits & 2 != 0 { 'w' } else { '-' });
+        perms.push(match (bits & 1 != 0, mode & special != 0) {
+            (true, true) => marker,
+            (false, true) => marker.to_ascii_uppercase(),
+            (true, false) => 'x',
+            (false, false) => '-',
+        });
+    }
     format!("[{perms}]")
 }
 

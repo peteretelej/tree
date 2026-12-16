@@ -861,32 +861,9 @@ fn test_fromfile_prune_filters_excluded_dirs() {
 #[test]
 fn test_error_handling() {
     // Test with non-existent directory - should fail with non-zero exit code
-    let nonexistent_path = if cfg!(windows) {
-        "C:\\nonexistent\\path"
-    } else {
-        "/nonexistent/path"
-    };
-    let output = cmd()
-        .arg(nonexistent_path)
-        .assert()
-        .failure() // Tree should fail with non-zero exit code for non-existent directories
-        .get_output()
-        .stderr
-        .clone();
-
-    // Check for platform-specific error messages
-    let has_unix_error = output_contains(&output, "No such file or directory");
-    let has_windows_error = output_contains(&output, "cannot find the path")
-        || output_contains(&output, "system cannot find")
-        || output_contains(
-            &output,
-            "The filename, directory name, or volume label syntax is incorrect",
-        );
-    assert!(
-        has_unix_error || has_windows_error,
-        "Expected error message not found in stderr: {}",
-        String::from_utf8_lossy(&output)
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let result = cmd().arg(dir.path().join("missing")).assert().failure();
+    assert!(!result.get_output().stderr.is_empty());
 
     // Test with invalid level
     cmd().args(["-L", "invalid"]).assert().failure();

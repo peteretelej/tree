@@ -2,82 +2,14 @@ use rust_tree::rust_tree::display::{colorize, format_permissions_unix};
 use std::fs;
 use tempfile::tempdir;
 
-// Helper function to get a test DirEntry
-fn with_test_entry<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&fs::DirEntry) -> R,
-{
-    if let Ok(entries) = fs::read_dir(".") {
-        if let Some(entry) = entries.flatten().next() {
-            return Some(f(&entry));
-        }
-    }
-    None
-}
-
 #[test]
-fn test_colorize_function() {
-    // Test that colorize function works without panicking
-    if let Some(results) = with_test_entry(|entry| {
-        let result1 = colorize(entry, "test.txt");
-        let result2 = colorize(entry, "main.rs");
-        let result3 = colorize(entry, "directory");
-
-        // Function should be consistent
-        let consistent1 = colorize(entry, "same");
-        let consistent2 = colorize(entry, "same");
-
-        (result1, result2, result3, consistent1, consistent2)
-    }) {
-        let (result1, result2, result3, consistent1, consistent2) = results;
-
-        // Should return non-empty strings
-        assert!(!result1.is_empty());
-        assert!(!result2.is_empty());
-        assert!(!result3.is_empty());
-
-        // Function should be consistent
-        assert_eq!(consistent1, consistent2);
-    }
-}
-
-#[test]
-fn test_colorize_different_extensions() {
-    // Test colorize function with different text inputs
-    with_test_entry(|entry| {
-        let extensions = [
-            "test.rs",
-            "script.py",
-            "data.json",
-            "config.toml",
-            "image.png",
-            "archive.zip",
-            "archive.tar",
-            "archive.gz",
-            "executable",
-        ];
-
-        for filename in extensions {
-            let result = colorize(entry, filename);
-            assert!(!result.is_empty());
-            // Function should handle various extensions without panicking
-        }
-    });
-}
-
-#[test]
-fn test_colorize_consistency() {
-    // Test that function returns consistent results
-    if let Some((result1, result2, result3)) = with_test_entry(|entry| {
-        let text = "test.txt";
-        let result1 = colorize(entry, text);
-        let result2 = colorize(entry, text);
-        let result3 = colorize(entry, text);
-        (result1, result2, result3)
-    }) {
-        assert_eq!(result1, result2);
-        assert_eq!(result2, result3);
-    }
+fn test_colorize_directory() {
+    let tmp = tempdir().unwrap();
+    fs::create_dir(tmp.path().join("dir")).unwrap();
+    let entry = fs::read_dir(tmp.path()).unwrap().next().unwrap().unwrap();
+    let colored = colorize(&entry, "dir");
+    assert!(colored.contains("dir"));
+    assert!(colored.contains("\x1b["));
 }
 
 #[cfg(unix)]
@@ -110,20 +42,13 @@ fn test_format_permissions_directory_vs_file() {
 #[cfg(unix)]
 #[test]
 fn test_format_permissions_special_bits() {
-    // Test special permission bits
-    let formatted_sticky = format_permissions_unix(0o1755, true); // Sticky bit
-    let formatted_setgid = format_permissions_unix(0o2755, true); // Setgid
-    let formatted_setuid = format_permissions_unix(0o4755, false); // Setuid
-
-    // Should handle special bits correctly
-    assert!(!formatted_sticky.is_empty());
-    assert!(!formatted_setgid.is_empty());
-    assert!(!formatted_setuid.is_empty());
-
-    // Should be properly formatted with brackets
-    assert!(formatted_sticky.starts_with('[') && formatted_sticky.ends_with(']'));
-    assert!(formatted_setgid.starts_with('[') && formatted_setgid.ends_with(']'));
-    assert!(formatted_setuid.starts_with('[') && formatted_setuid.ends_with(']'));
+    assert_eq!(format_permissions_unix(0o1755, true), "[drwxr-xr-t]");
+    assert_eq!(format_permissions_unix(0o2755, true), "[drwxr-sr-x]");
+    assert_eq!(format_permissions_unix(0o4755, false), "[-rwsr-xr-x]");
+    assert_eq!(format_permissions_unix(0o7600, false), "[-rwS--S--T]");
+    assert_eq!(format_permissions_unix(0o010600, false), "[prw-------]");
+    assert_eq!(format_permissions_unix(0o140600, false), "[srw-------]");
+    assert_eq!(format_permissions_unix(0o120777, false), "[lrwxrwxrwx]");
 }
 
 #[cfg(not(unix))]
@@ -136,7 +61,11 @@ fn test_format_permissions_non_unix() {
 
 #[test]
 fn test_colorize_edge_cases() {
-    with_test_entry(|entry| {
+    let tmp = tempdir().unwrap();
+    fs::write(tmp.path().join("sample.txt"), "test").unwrap();
+    let entry = fs::read_dir(tmp.path()).unwrap().next().unwrap().unwrap();
+    let entry = &entry;
+    {
         let edge_cases = [
             "",
             "a",
@@ -150,7 +79,7 @@ fn test_colorize_edge_cases() {
             let result = colorize(entry, text);
             assert!(result.len() >= text.len());
         }
-    });
+    }
 }
 
 fn find_entry(dir: &std::path::Path, name: &str) -> fs::DirEntry {
