@@ -1,4 +1,5 @@
 use crate::rust_tree::options::TreeOptions;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
@@ -24,212 +25,139 @@ pub fn read_file_listing<P: AsRef<Path>>(input_path: P) -> io::Result<Vec<String
     };
 
     let mut lines = Vec::new();
-    for line in reader.lines() {
-        let line = line?;
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            lines.push(trimmed.to_string());
+    for (index, line) in reader.lines().enumerate() {
+        let mut line = line?;
+        if index == 0 && line.starts_with('\u{feff}') {
+            line.remove(0);
+        }
+        if !line.trim().is_empty() {
+            lines.push(line);
         }
     }
     Ok(lines)
 }
 
+type RowParser = fn(&str) -> Option<FileEntry>;
+
 pub fn parse_file_listing(lines: Vec<String>) -> Vec<FileEntry> {
-    if let Some(format) = detect_format(&lines) {
-        match format {
-            FileListFormat::Tar => parse_tar_listing(lines),
-            FileListFormat::Zip => parse_zip_listing(lines),
-            FileListFormat::SevenZip => parse_7z_listing(lines),
-            FileListFormat::Rar => parse_rar_listing(lines),
-            FileListFormat::Simple => parse_simple_paths(lines),
+    // A single valid column heading or record can also be a plain filename.
+    for pair in lines.windows(2) {
+        let separator = pair[1].trim();
+        if !separator.starts_with("---") || !separator.bytes().all(|b| b == b'-' || b == b' ') {
+            continue;
         }
-    } else {
-        parse_simple_paths(lines)
-    }
-}
-
-#[derive(Debug)]
-enum FileListFormat {
-    Simple,
-    Tar,
-    Zip,
-    SevenZip,
-    Rar,
-}
-
-fn detect_format(lines: &[String]) -> Option<FileListFormat> {
-    if lines.is_empty() {
-        return None;
-    }
-
-    // Check for RAR format patterns first
-    let rar_patterns = lines
-        .iter()
-        .take(10)
-        .filter(|line| {
-            // rar l/v format: has "RAR" header, "Archive:", "Details: RAR", or attribute patterns
-            line.starts_with("RAR ")
-                || line.starts_with("Archive:")
-                || line.starts_with("Details: RAR")
-                || line.contains("Attributes")
-                || (line.starts_with(" -") && line.contains("--") && line.len() > 40)
-                || (line.starts_with(" d") && line.contains("--") && line.len() > 40)
-        })
-        .count();
-
-    if rar_patterns > 0 {
-        return Some(FileListFormat::Rar);
-    }
-
-    // Check for 7-Zip format patterns
-    let sevenz_patterns = lines
-        .iter()
-        .take(10)
-        .filter(|line| {
-            // 7z l format: has "7-Zip" header, "Listing archive:", or specific patterns
-            line.starts_with("7-Zip")
-                || line.starts_with("Listing archive:")
-                || line.starts_with("Path =")
-                || line.starts_with("Type =")
-                || (line.contains("D....") || line.contains("....A"))
-        })
-        .count();
-
-    if sevenz_patterns > 0 {
-        return Some(FileListFormat::SevenZip);
-    }
-
-    // Check for ZIP format patterns
-    let zip_patterns = lines
-        .iter()
-        .take(10)
-        .filter(|line| {
-            line.starts_with("Archive:") || line.starts_with("---------") || {
-                // Skip Windows paths (drive letter pattern X:)
-                if line.len() >= 2 && line.chars().nth(1) == Some(':') {
-                    return false;
-                }
-                // ZIP entry lines: indented with size as first field
-                let trimmed = line.trim_start();
-                line.len() > 40
-                    && line.contains(":")
-                    && line.split_whitespace().count() >= 4
-                    && trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+        let columns: Vec<_> = pair[0].split_whitespace().collect();
+        let parse: RowParser = match columns.as_slice() {
+            ["Date", "Time", "Attr", "Size", "Compressed", "Name"] => parse_7z_line,
+            ["Attributes", "Size", "Date", "Time", "Name"]
+            | ["Attributes", "Size", "Packed", "Ratio", "Date", "Time", "Checksum", "Name"] => {
+                parse_rar_line
             }
-        })
-        .count();
-
-    if zip_patterns > 0 {
-        return Some(FileListFormat::Zip);
-    }
-
-    // Check for tar -tvf format patterns (more specific)
-    let tar_patterns = lines
-        .iter()
-        .take(5)
-        .filter(|line| {
-            // tar -tvf format: "drwxr-xr-x user/group size date path"
-            // Must have at least 6 space-separated parts and start with permission pattern
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            parts.len() >= 6
-                && (line.starts_with("drwx")
-                    || line.starts_with("-rw")
-                    || line.starts_with("lrwx")
-                    || line.starts_with("-rwx"))
-        })
-        .count();
-
-    if tar_patterns > 0 {
-        Some(FileListFormat::Tar)
-    } else {
-        Some(FileListFormat::Simple)
-    }
-}
-
-pub fn parse_tar_listing(lines: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = std::collections::HashMap::new();
-
-    for line in lines {
-        if let Some(entry) = parse_tar_line(&line) {
-            if entry.path.is_empty() {
-                continue;
+            ["Length", "Date", "Time", "Name"]
+            | ["Length", "Method", "Size", "Cmpr", "Date", "Time", "CRC-32", "Name"] => {
+                parse_zip_line
             }
-
-            // Add the entry itself
-            entries.insert(entry.path.clone(), entry.clone());
-
-            // Add parent directories
-            let path_parts: Vec<&str> = entry.path.split('/').collect();
-            for i in 1..path_parts.len() {
-                let parent_path = path_parts[..i].join("/");
-                if !parent_path.is_empty() {
-                    entries
-                        .entry(parent_path.clone())
-                        .or_insert_with(|| FileEntry {
-                            path: parent_path,
-                            is_dir: true,
-                            size: None,
-                        });
-                }
-            }
+            _ => continue,
+        };
+        return collect_entries(lines, parse);
+    }
+    let parsers: [RowParser; 4] = [
+        parse_7z_line,
+        parse_rar_line,
+        parse_zip_line,
+        parse_tar_verbose_line,
+    ];
+    for parse in parsers {
+        if lines.iter().all(|line| parse(line).is_some()) {
+            return collect_entries(lines, parse);
         }
     }
+    parse_simple_paths(lines)
+}
 
+fn collect_entries(lines: Vec<String>, parse: RowParser) -> Vec<FileEntry> {
+    let mut entries: HashMap<String, FileEntry> = HashMap::new();
+    for entry in lines.iter().filter_map(|line| parse(line)) {
+        if entry.path.is_empty() || entry.path == "." {
+            continue;
+        }
+        for (end, _) in entry.path.match_indices('/') {
+            let parent = &entry.path[..end];
+            if let Some(existing) = entries.get_mut(parent) {
+                existing.is_dir = true;
+                existing.size = None;
+            } else {
+                entries.insert(
+                    parent.to_owned(),
+                    FileEntry {
+                        path: parent.to_owned(),
+                        is_dir: true,
+                        size: None,
+                    },
+                );
+            }
+        }
+        if !entries
+            .get(&entry.path)
+            .is_some_and(|existing| existing.is_dir)
+        {
+            entries.insert(entry.path.clone(), entry);
+        }
+    }
     entries.into_values().collect()
 }
 
+pub fn parse_simple_paths(lines: Vec<String>) -> Vec<FileEntry> {
+    collect_entries(lines, parse_tar_simple_line)
+}
+
+pub fn parse_tar_listing(lines: Vec<String>) -> Vec<FileEntry> {
+    collect_entries(lines, parse_tar_line)
+}
+
 pub fn parse_tar_line(line: &str) -> Option<FileEntry> {
-    let line = line.trim();
-    if line.is_empty() {
+    if line.trim().is_empty() {
         return None;
     }
+    parse_tar_verbose_line(line).or_else(|| parse_tar_simple_line(line))
+}
 
-    // Handle both tar -tf and tar -tvf formats
-    if line.starts_with('d') || line.starts_with('-') || line.starts_with('l') {
-        // tar -tvf format: "drwxr-xr-x user/group 0 date path"
-        parse_tar_verbose_line(line)
-    } else {
-        // tar -tf format: just the path
-        parse_tar_simple_line(line)
-    }
+fn unix_mode(mode: &str) -> bool {
+    let mode = mode.trim_end_matches(['+', '@', '.']);
+    mode.len() == 10
+        && matches!(
+            mode.as_bytes()[0],
+            b'-' | b'd' | b'l' | b'h' | b'p' | b'b' | b'c' | b's'
+        )
+        && mode[1..].bytes().all(|b| b"rwxstST-".contains(&b))
 }
 
 pub fn parse_tar_verbose_line(line: &str) -> Option<FileEntry> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 6 {
+    let fields: Vec<_> = line.split_whitespace().take(10).collect();
+    if fields.len() < 6 || !unix_mode(fields[0]) {
         return None;
     }
-
-    let permissions = parts[0];
-    let is_dir = permissions.starts_with('d');
-
-    // Size is typically at index 2
-    let size = parts[2].parse::<u64>().ok();
-
-    // The name runs from the 6th field to end of line. It cannot be recovered
-    // from `parts` because names may contain spaces, and it cannot be found by
-    // scanning back from the end because `tar` renders links as
-    // "<name> -> <target>" -- the entry is named by the link, not the target.
-    let name_field = &line[field_offset(line, 5)?..];
-    let path = if permissions.starts_with('l') {
-        name_field
-            .split_once(" -> ")
-            .map_or(name_field, |(name, _target)| name)
-    } else {
-        name_field
+    let kind = fields[0].as_bytes()[0];
+    // BSD lists link count, owner and group separately. GNU combines owner/group.
+    let bsd = fields[1].parse::<u64>().is_ok();
+    let size_index = if bsd { 4 } else { 2 };
+    let extra = usize::from(fields[size_index].ends_with(','));
+    let name_index = if bsd { 8 } else { 5 } + extra;
+    if bsd {
+        fields.get(name_index - 2)?.parse::<u8>().ok()?;
+    } else if !date_time(fields.get(name_index - 2)?, fields.get(name_index - 1)?) {
+        return None;
     }
-    .trim_end();
-
-    let clean_path = if is_dir && path.ends_with('/') {
-        path.trim_end_matches('/')
-    } else {
-        path
+    let name = &line[field_offset(line, name_index)?..];
+    let path = match kind {
+        b'l' => name.split_once(" -> ").map_or(name, |(path, _)| path),
+        b'h' => name.split_once(" link to ").map_or(name, |(path, _)| path),
+        _ => name,
     };
-
     Some(FileEntry {
-        path: normalize_path(clean_path),
-        is_dir,
-        size,
+        path: normalize_path(path.trim_end_matches('/')),
+        is_dir: kind == b'd',
+        size: fields[size_index].parse().ok(),
     })
 }
 
@@ -252,9 +180,9 @@ fn field_offset(line: &str, n: usize) -> Option<usize> {
 }
 
 pub fn parse_tar_simple_line(line: &str) -> Option<FileEntry> {
-    let is_dir = line.ends_with('/');
+    let is_dir = line.ends_with(['/', '\\']);
     let clean_path = if is_dir {
-        line.trim_end_matches('/')
+        line.trim_end_matches(['/', '\\'])
     } else {
         line
     };
@@ -270,373 +198,104 @@ pub fn parse_tar_simple_line(line: &str) -> Option<FileEntry> {
     })
 }
 
-pub fn parse_simple_paths(lines: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = std::collections::HashMap::new();
-
-    for line in lines {
-        let is_dir = line.ends_with('/') || line.ends_with('\\');
-        let clean_path = if is_dir {
-            line.trim_end_matches('/').trim_end_matches('\\')
-        } else {
-            &line
-        };
-
-        if clean_path.is_empty() {
-            continue;
-        }
-
-        // Apply normalization early
-        let normalized_path = normalize_path(clean_path);
-
-        // Add the entry itself
-        entries.insert(
-            normalized_path.clone(),
-            FileEntry {
-                path: normalized_path.clone(),
-                is_dir,
-                size: None,
-            },
-        );
-
-        // Add parent directories (now using normalized path)
-        let path_parts: Vec<&str> = normalized_path.split('/').collect();
-        for i in 1..path_parts.len() {
-            let parent_path = path_parts[..i].join("/");
-            if !parent_path.is_empty() {
-                entries
-                    .entry(parent_path.clone())
-                    .or_insert_with(|| FileEntry {
-                        path: parent_path,
-                        is_dir: true,
-                        size: None,
-                    });
-            }
-        }
+fn date_time(date: &str, time: &str) -> bool {
+    fn numeric_fields(value: &str, separator: char, count: usize) -> bool {
+        value.split(separator).count() == count
+            && value
+                .split(separator)
+                .all(|f| matches!(f.len(), 2 | 4) && f.bytes().all(|b| b.is_ascii_digit()))
     }
-
-    entries.into_values().collect()
+    numeric_fields(date, '-', 3) && (numeric_fields(time, ':', 2) || numeric_fields(time, ':', 3))
 }
 
 pub fn parse_zip_listing(lines: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = std::collections::HashMap::new();
-
-    for line in lines {
-        if let Some(entry) = parse_zip_line(&line) {
-            if entry.path.is_empty() {
-                continue;
-            }
-
-            // Add the entry itself
-            entries.insert(entry.path.clone(), entry.clone());
-
-            // Add parent directories
-            let path_parts: Vec<&str> = entry.path.split('/').collect();
-            for i in 1..path_parts.len() {
-                let parent_path = path_parts[..i].join("/");
-                if !parent_path.is_empty() {
-                    entries
-                        .entry(parent_path.clone())
-                        .or_insert_with(|| FileEntry {
-                            path: parent_path,
-                            is_dir: true,
-                            size: None,
-                        });
-                }
-            }
-        }
-    }
-
-    entries.into_values().collect()
+    collect_entries(lines, parse_zip_line)
 }
 
 fn parse_zip_line(line: &str) -> Option<FileEntry> {
-    let line = line.trim();
-    if line.is_empty()
-        || line.starts_with("Archive:")
-        || line.starts_with("Length")
-        || line.starts_with("---------")
-        || line.ends_with("files")
-        || line.starts_with("Method")
-        || line.starts_with("------")
-    {
-        return None;
-    }
-
-    // Check if this is a verbose format line by looking for specific patterns
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() >= 8 && parts[1] == "Stored" || parts.get(1) == Some(&"Deflated") {
-        // unzip -v format: "       9  Stored        9   0% 2025-07-26 19:41 433ac1df  test_zip/file1.txt"
-        parse_zip_verbose_line(line)
-    } else if parts.len() >= 4 && parts[0].parse::<u64>().is_ok() {
-        // unzip -l format: "        9  2025-07-26 19:41   test_zip/file1.txt"
-        parse_zip_simple_line(line)
-    } else {
-        None
-    }
+    parse_zip_simple_line(line).or_else(|| parse_zip_verbose_line(line))
 }
 
 pub fn parse_zip_simple_line(line: &str) -> Option<FileEntry> {
-    // unzip -l format: "        9  2025-07-26 19:41   test_zip/file1.txt"
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 4 {
+    let mut fields = line.split_whitespace();
+    let size = fields.next()?.parse().ok()?;
+    if !date_time(fields.next()?, fields.next()?) {
         return None;
     }
-
-    let size = parts[0].parse::<u64>().ok();
-    // Date and time are at parts[1] and parts[2]
-    // Path starts at parts[3] and may continue if there are spaces
-    let path = parts[3..].join(" ");
-
-    let is_dir = path.ends_with('/');
-    let clean_path = if is_dir {
-        path.trim_end_matches('/')
-    } else {
-        &path
-    };
-
-    Some(FileEntry {
-        path: normalize_path(clean_path),
-        is_dir,
-        size,
-    })
+    zip_entry(line, 3, size)
 }
 
 pub fn parse_zip_verbose_line(line: &str) -> Option<FileEntry> {
-    // unzip -v format: "       9  Stored        9   0% 2025-07-26 19:41 433ac1df  test_zip/file1.txt"
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 7 {
+    let fields: Vec<_> = line.split_whitespace().take(8).collect();
+    if fields.len() < 8 || !fields[3].ends_with('%') || !date_time(fields[4], fields[5]) {
         return None;
     }
-
-    let size = parts[0].parse::<u64>().ok();
-    // Path is the last part
-    let path = parts[parts.len() - 1];
-
-    let is_dir = path.ends_with('/');
-    let clean_path = if is_dir {
-        path.trim_end_matches('/')
-    } else {
-        path
-    };
-
-    Some(FileEntry {
-        path: normalize_path(clean_path),
-        is_dir,
-        size,
-    })
+    fields[2].parse::<u64>().ok()?;
+    zip_entry(line, 7, fields[0].parse().ok()?)
 }
 
-fn parse_7z_listing(lines: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = std::collections::HashMap::new();
-
-    for line in lines {
-        if let Some(entry) = parse_7z_line(&line) {
-            if entry.path.is_empty() {
-                continue;
-            }
-
-            // Add the entry itself
-            entries.insert(entry.path.clone(), entry.clone());
-
-            // Add parent directories
-            let path_parts: Vec<&str> = entry.path.split('/').collect();
-            for i in 1..path_parts.len() {
-                let parent_path = path_parts[..i].join("/");
-                if !parent_path.is_empty() {
-                    entries
-                        .entry(parent_path.clone())
-                        .or_insert_with(|| FileEntry {
-                            path: parent_path,
-                            is_dir: true,
-                            size: None,
-                        });
-                }
-            }
-        }
-    }
-
-    entries.into_values().collect()
+fn zip_entry(line: &str, index: usize, size: u64) -> Option<FileEntry> {
+    let mut entry = parse_tar_simple_line(&line[field_offset(line, index)?..])?;
+    entry.size = Some(size);
+    Some(entry)
 }
 
 pub fn parse_7z_line(line: &str) -> Option<FileEntry> {
-    let line = line.trim();
-    if line.is_empty()
-        || line.starts_with("7-Zip")
-        || line.starts_with("p7zip")
-        || line.starts_with("Scanning")
-        || line.starts_with("Creating")
-        || line.starts_with("Items to")
-        || line.starts_with("Files read")
-        || line.starts_with("Archive size")
-        || line.starts_with("Everything")
-        || line.starts_with("Listing archive:")
-        || line.starts_with("--")
-        || line.starts_with("Path =")
-        || line.starts_with("Type =")
-        || line.starts_with("Physical Size")
-        || line.starts_with("Headers Size")
-        || line.starts_with("Method =")
-        || line.starts_with("Solid =")
-        || line.starts_with("Blocks =")
-        || line.starts_with("Date")
-        || line.starts_with("---")
-        || line.contains("files,")
-        || line.contains("bytes (")
-        || line.contains("file,")
+    let fields: Vec<_> = line.split_whitespace().take(6).collect();
+    if fields.len() < 5
+        || !date_time(fields[0], fields[1])
+        || fields[2].len() != 5
+        || !fields[2]
+            .bytes()
+            .zip(b"DRHSA")
+            .all(|(b, expected)| b == b'.' || b == *expected)
     {
         return None;
     }
-
-    // 7z format: "2025-07-26 19:58:52 D....            0            0  test_7z"
-    // or:        "2025-07-26 19:58:52 ....A            9               test_7z/file1.txt"
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 5 {
-        return None;
-    }
-
-    // Check if this looks like a valid 7z entry (starts with date)
-    if !parts[0].contains('-') || !parts[1].contains(':') {
-        return None;
-    }
-
-    // Skip summary lines (no attr field)
-    if parts.len() >= 3 && !parts[2].contains('.') {
-        return None;
-    }
-
-    // Date: parts[0], Time: parts[1], Attr: parts[2], Size: parts[3], Compressed: parts[4] (optional), Name: parts[5..] or parts[4..]
-    let attr = parts[2];
-    let is_dir = attr.starts_with('D');
-
-    let size = if !is_dir && parts.len() > 3 {
-        parts[3].parse::<u64>().ok()
+    let is_dir = fields[2].starts_with('D');
+    let size = fields[3].parse().ok()?;
+    // 7z pads a blank compressed column to the same name offset for solid archives.
+    const NAME_COLUMN: usize = 53;
+    let fourth = field_offset(line, 4)?;
+    let packed = fourth < NAME_COLUMN && fields.len() >= 6 && fields[4].parse::<u64>().is_ok();
+    let start = if packed {
+        field_offset(line, 5)?
     } else {
-        None
+        fourth
     };
-
-    // Path is from the last field(s) - handle both formats
-    let path = if parts.len() >= 6 {
-        // Format: date time attr size compressed name
-        parts[5..].join(" ")
-    } else if parts.len() >= 5 {
-        // Format: date time attr size name (no compressed size)
-        parts[4..].join(" ")
-    } else {
-        return None;
-    };
-
-    let clean_path = if is_dir {
-        path.trim_end_matches('/')
-    } else {
-        &path
-    };
-
     Some(FileEntry {
-        path: normalize_path(clean_path),
+        path: normalize_path(&line[start..]),
         is_dir,
-        size,
+        size: (!is_dir).then_some(size),
     })
 }
 
-fn parse_rar_listing(lines: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = std::collections::HashMap::new();
-
-    for line in lines {
-        if let Some(entry) = parse_rar_line(&line) {
-            if entry.path.is_empty() {
-                continue;
-            }
-
-            // Add the entry itself
-            entries.insert(entry.path.clone(), entry.clone());
-
-            // Add parent directories
-            let path_parts: Vec<&str> = entry.path.split('/').collect();
-            for i in 1..path_parts.len() {
-                let parent_path = path_parts[..i].join("/");
-                if !parent_path.is_empty() {
-                    entries
-                        .entry(parent_path.clone())
-                        .or_insert_with(|| FileEntry {
-                            path: parent_path,
-                            is_dir: true,
-                            size: None,
-                        });
-                }
-            }
-        }
-    }
-
-    entries.into_values().collect()
-}
-
 pub fn parse_rar_line(line: &str) -> Option<FileEntry> {
-    let line = line.trim();
-    if line.is_empty()
-        || line.starts_with("RAR ")
-        || line.starts_with("Trial version")
-        || line.starts_with("Evaluation copy")
-        || line.starts_with("Archive:")
-        || line.starts_with("Details:")
-        || line.starts_with("Attributes")
-        || line.starts_with("-----------")
-        || line.starts_with("Creating")
-        || line.starts_with("Adding")
-        || line.starts_with("Done")
-        || line
-            .chars()
-            .all(|c| c.is_whitespace() || c.is_ascii_digit())
-        || (line.len() < 30
-            && line
-                .chars()
-                .all(|c| c.is_whitespace() || c.is_ascii_digit() || c == '%'))
-    {
+    let fields: Vec<_> = line.split_whitespace().take(8).collect();
+    if fields.len() < 5 {
         return None;
     }
-
-    // RAR format: " -rw-rw-r--         9  2025-07-26 21:18  test_rar/file1.txt"
-    // RAR verbose: " -rw-rw-r--         9         9 100%  2025-07-26 21:18  3E4D359A  test_rar/file1.txt"
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 5 {
+    let attr = fields[0];
+    let windows = attr.len() == 7
+        && attr
+            .bytes()
+            .zip(b"ICADSHR")
+            .all(|(b, expected)| b == b'.' || b == *expected);
+    if !windows && !unix_mode(attr) {
         return None;
     }
-
-    // First field should be attributes/permissions
-    let attr = parts[0];
-    if !attr.starts_with('-') && !attr.starts_with('d') && !attr.starts_with('l') {
+    let is_dir = attr.starts_with('d') || attr.contains('D');
+    let size = fields[1].parse().ok()?;
+    let verbose = fields[3].ends_with('%');
+    let date = if verbose { 4 } else { 2 };
+    if !date_time(fields[date], fields.get(date + 1)?) {
         return None;
     }
-
-    let is_dir = attr.starts_with('d');
-
-    // Size is the second field
-    let size = if !is_dir && parts.len() > 1 {
-        parts[1].parse::<u64>().ok()
-    } else {
-        None
-    };
-
-    // Determine if this is verbose format (has packed size and ratio)
-    let path = if parts.len() >= 8 && parts[3].ends_with('%') {
-        // Verbose format: attr size packed ratio date time checksum name
-        parts[7..].join(" ")
-    } else if parts.len() >= 5 {
-        // Simple format: attr size date time name
-        parts[4..].join(" ")
-    } else {
-        return None;
-    };
-
-    let clean_path = if is_dir {
-        path.trim_end_matches('/')
-    } else {
-        &path
-    };
-
+    let name = field_offset(line, if verbose { 7 } else { 4 })?;
     Some(FileEntry {
-        path: normalize_path(clean_path),
+        path: normalize_path(&line[name..]),
         is_dir,
-        size,
+        size: (!is_dir).then_some(size),
     })
 }
 
@@ -650,17 +309,15 @@ pub fn build_virtual_tree(entries: Vec<FileEntry>, _options: &TreeOptions) -> Vi
 pub fn normalize_path(path: &str) -> String {
     let mut normalized = path.replace('\\', "/");
 
-    // Handle Windows drive letters: C:/ → C/
-    if normalized.len() >= 2 && normalized.chars().nth(1) == Some(':') {
-        let drive = normalized.chars().next().unwrap();
-        // Remove the colon and keep the rest: C:/file.txt → C/file.txt
-        normalized = format!("{}{}", drive, &normalized[2..]);
+    if matches!(
+        normalized.as_bytes(),
+        [b'a'..=b'z' | b'A'..=b'Z', b':', b'/', ..]
+    ) {
+        normalized.remove(1);
     }
-
-    // Strip leading ./ from paths (common in find output)
-    if normalized.starts_with("./") {
-        normalized = normalized[2..].to_string();
-    }
-
-    normalized
+    let path = normalized.strip_prefix("./").unwrap_or(&normalized);
+    path.split('/')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
 }
