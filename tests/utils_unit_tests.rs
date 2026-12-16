@@ -68,3 +68,13 @@ fn test_bytes_to_human_readable() {
     // Test TB
     assert_eq!(bytes_to_human_readable(1024_u64.pow(4)), "1.0 TB");
 }
+
+#[test]
+fn directly_nested_pipe_errors() {
+    let wrapped = Error::other(Error::from(ErrorKind::BrokenPipe));
+    assert!(is_broken_pipe_error(&wrapped));
+    assert!(is_broken_pipe_error(&Error::other(wrapped)));
+    assert!(!is_broken_pipe_error(&Error::other(Error::from(
+        ErrorKind::NotFound
+    ))));
+}

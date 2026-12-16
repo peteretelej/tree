@@ -2,46 +2,37 @@ use std::error::Error;
 use std::io::{self, ErrorKind};
 
 pub fn bytes_to_human_readable(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0 B".to_string(); // Handle zero case explicitly
+    if bytes < 1024 {
+        return format!("{bytes} B");
     }
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let base: f64 = 1024.0;
-    let i = (bytes as f64).log(base).floor() as usize;
-
-    // Ensure index is within bounds, default to B if calculation yields strange result
-    let i = if i < UNITS.len() { i } else { 0 };
-
-    let size = bytes as f64 / base.powi(i as i32);
-
-    // Adjust format based on whether it's bytes or a larger unit
-    if i == 0 {
-        // Bytes
-        format!("{} {}", size as u64, UNITS[i])
-    } else {
-        // KB, MB, etc.
-        format!("{:.1} {}", size, UNITS[i])
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+    let unit = bytes.ilog2() / 10;
+    let scale = 1u128 << (unit * 10);
+    let scaled = u128::from(bytes) * 10;
+    let mut tenths = scaled / scale;
+    // Preserve the formatter's ties-to-even rounding without converting large sizes to floats.
+    let remainder = scaled % scale;
+    if remainder > scale / 2 || (remainder == scale / 2 && tenths & 1 == 1) {
+        tenths += 1;
     }
+    format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit as usize])
 }
 
-// check for BrokenPipe error to gracefully handle SIGPIPE
-// Rust ignores sigpipe emitting EPIPE and raises BrokenPipe https://github.com/rust-lang/rust/pull/13158
-// Using this instead of resetting sigpipe signal for cross-platform compatibility
 pub fn is_broken_pipe_error(err: &io::Error) -> bool {
-    if err.kind() == ErrorKind::BrokenPipe {
-        return true;
-    }
-
-    // Check the source chain for BrokenPipe errors
-    let mut source = err.source();
-    while let Some(err) = source {
-        if let Some(io_err) = err.downcast_ref::<io::Error>() {
+    let mut current: &(dyn Error + 'static) = err;
+    loop {
+        if let Some(io_err) = current.downcast_ref::<io::Error>() {
             if io_err.kind() == ErrorKind::BrokenPipe {
                 return true;
             }
+            if let Some(inner) = io_err.get_ref() {
+                current = inner;
+                continue;
+            }
         }
-        source = err.source();
+        let Some(source) = current.source() else {
+            return false;
+        };
+        current = source;
     }
-
-    false
 }
