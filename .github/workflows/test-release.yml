@@ -109,7 +109,6 @@ jobs:
             throw 'WiX archive checksum mismatch'
           }
           Expand-Archive $archive -DestinationPath "$env:RUNNER_TEMP/wix"
-          "$env:RUNNER_TEMP/wix" >> $env:GITHUB_PATH
 
       - name: Build Windows binary
         run: cargo build --locked --release --target ${{ matrix.target }}
@@ -145,7 +144,7 @@ jobs:
       - name: Create MSI package
         shell: pwsh
         run: |
-          cargo wix --no-build --target-bin-dir "target/${{ matrix.target }}/release" --target ${{ matrix.target }} --output "tree-${env:VERSION_TAG}-${{ matrix.name }}.msi" --nocapture
+          cargo wix --bin-path "$env:RUNNER_TEMP/wix" --no-build --target-bin-dir "target/${{ matrix.target }}/release" --target ${{ matrix.target }} --output "tree-${env:VERSION_TAG}-${{ matrix.name }}.msi" --nocapture
 
       - name: Upload MSI artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
