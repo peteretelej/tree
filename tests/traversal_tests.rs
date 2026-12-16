@@ -1702,7 +1702,17 @@ fn symlinked_directory_is_a_filter_leaf_but_counts_as_directory() {
     assert!(output.contains("1 directory, 1 file"));
 }
 
-#[cfg(unix)]
+#[test]
+fn filter_unicode_filenames() {
+    let root = tempdir().unwrap();
+    for name in [".π.rs", "π.rs", "π.log"] {
+        fs::write(root.path().join(name), "").unwrap();
+    }
+    assert_filtered_filenames(root.path(), "π.rs");
+}
+
+// APFS requires valid UTF-8 when creating files.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
 fn filter_non_utf8_filenames() {
     use std::os::unix::ffi::OsStrExt;
@@ -1710,15 +1720,21 @@ fn filter_non_utf8_filenames() {
     for bytes in [b".\xff.rs".as_slice(), b"\xff.rs", b"\xff.log"] {
         fs::write(root.path().join(std::ffi::OsStr::from_bytes(bytes)), "").unwrap();
     }
+    assert_filtered_filenames(root.path(), "�.rs");
+}
+
+fn assert_filtered_filenames(root: &std::path::Path, visible: &str) {
+    let hidden = format!(".{visible}");
     let mut options = create_default_options();
     options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
-    let output = list_directory_as_string(root.path(), &options).unwrap();
-    assert!(output.contains("�.rs"));
+    let output = list_directory_as_string(root, &options).unwrap();
+    assert!(output.contains(visible));
+    assert!(!output.contains(&hidden));
     assert!(output.contains("1 file"));
     options.all_files = true;
-    assert!(list_directory_as_string(root.path(), &options)
-        .unwrap()
-        .contains("2 files"));
+    let output = list_directory_as_string(root, &options).unwrap();
+    assert!(output.contains(&hidden));
+    assert!(output.contains("2 files"));
 }
 
 #[cfg(windows)]
