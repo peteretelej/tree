@@ -1,0 +1,146 @@
+"""Prepare the release draft, then publish it after cargo publish succeeds."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+repo = os.environ["GITHUB_REPOSITORY"]
+tag = os.environ["GITHUB_REF_NAME"]
+commit = os.environ["GITHUB_SHA"]
+marker = f"<!-- tree release {os.environ['GITHUB_RUN_ID']} {commit} -->"
+releases = f"repos/{repo}/releases"
+bot = "github-actions[bot]"
+
+
+def api(endpoint, *args):
+    data = subprocess.check_output(["gh", "api", endpoint, *args], cwd=Path.cwd(), timeout=180)
+    return json.loads(data) if data else None
+
+
+def entries(endpoint):
+    pages = api(endpoint, "--paginate", "--slurp")
+    if not pages or not all(isinstance(page, list) for page in pages):
+        sys.exit(f"Invalid listing for {endpoint}")
+    return [item for page in pages for item in page]
+
+
+def find_draft():
+    # The release's target_commitish is ignored for existing tags.
+    target = api(f"repos/{repo}/git/ref/tags/{tag}")["object"]
+    if target["type"] == "tag":
+        target = api(f"repos/{repo}/git/tags/{target['sha']}")["object"]
+    if target["type"] != "commit" or target["sha"] != commit:
+        sys.exit(f"{tag} no longer points to {commit}")
+    matches = [r for r in entries(releases) if r["tag_name"] == tag]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        sys.exit(f"Multiple releases for {tag}")
+    release = matches[0]
+    if (
+        release["draft"] is not True
+        or type(release["id"]) is not int
+        or release["author"]["login"] != bot
+        or not (release["body"] or "").startswith(marker)
+    ):
+        sys.exit(f"Existing release for {tag} is not this run's draft")
+    return release["id"]
+
+
+def files():
+    for platform in ("Linux-amd64", "Linux-arm64", "macOS-amd64", "macOS-arm64"):
+        name = f"tree-{tag}-{platform}"
+        yield Path("assets", name, f"{name}.tar.gz")
+    for platform in ("Windows-64bit", "Windows-32bit", "Windows-arm64"):
+        name = f"tree-{tag}_{platform}"
+        yield Path("assets", f"{name}-exe", f"{name}.exe")
+        name = f"tree-{tag}-{platform}"
+        for ext in ("msi", "zip"):
+            yield Path("assets", f"{name}-{ext}", f"{name}.{ext}")
+
+
+def assets(release_id, expected):
+    found = {}
+    for asset in entries(f"{releases}/{release_id}/assets"):
+        name = asset["name"]
+        if (
+            name not in expected
+            or name in found
+            or type(asset["id"]) is not int
+            or asset["uploader"]["login"] != bot
+            or asset["label"]
+            or asset["state"] not in ("starter", "uploaded")
+        ):
+            sys.exit(f"Unexpected or unowned asset in draft {release_id}")
+        found[name] = asset
+    return found
+
+
+def matches(asset, expected):
+    return asset["state"] == "uploaded" and [asset["size"], asset["digest"]] == expected
+
+
+def verify(release_id, expected):
+    if release_id is None or find_draft() != release_id:
+        sys.exit(f"Draft {release_id} changed or disappeared")
+    if set(expected) != {path.name for path in files()}:
+        sys.exit("Invalid asset manifest")
+    remote = assets(release_id, expected)
+    for name, metadata in expected.items():
+        if name not in remote or not matches(remote[name], metadata):
+            sys.exit(f"Missing, incomplete or mismatched upload: {name}")
+
+
+def draft():
+    paths = {path.name: path for path in files()}
+    expected = {}
+    for name, path in paths.items():
+        if not path.is_file() or not (size := path.stat().st_size):
+            sys.exit(f"Missing or empty {path}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        expected[name] = [size, f"sha256:{digest}"]
+
+    release_id = find_draft()
+    if release_id is None:
+        created = api(
+            releases, "-X", "POST", "-f", f"tag_name={tag}",
+            "-f", f"target_commitish={commit}", "-f", f"name=tree Release {tag}",
+            "-f", f"body={marker}", "-F", "draft=true", "-F", "generate_release_notes=true",
+        )
+        release_id = created["id"]
+        if release_id is None or find_draft() != release_id:
+            sys.exit("Cannot identify the newly created draft")
+
+    remote = assets(release_id, expected)
+    for name, path in paths.items():
+        if name in remote:
+            asset = remote[name]
+            if matches(asset, expected[name]):
+                continue
+            api(f"{releases}/assets/{asset['id']}", "-X", "DELETE")
+        api(
+            f"https://uploads.github.com/{releases}/{release_id}/assets?name={name}",
+            "-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
+        )
+    verify(release_id, expected)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("verified=" + json.dumps({"id": release_id, "assets": expected}), file=output)
+
+
+def publish():
+    verified = json.loads(os.environ["VERIFIED_DRAFT"])
+    release_id = verified["id"]
+    verify(release_id, verified["assets"])
+    api(f"{releases}/{release_id}", "-X", "PATCH", "-F", "draft=false")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["draft"]:
+        draft()
+    elif sys.argv[1:] == ["publish"]:
+        publish()
+    else:
+        sys.exit("Usage: release.py draft|publish")

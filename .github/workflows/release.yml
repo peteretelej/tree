@@ -35,47 +35,36 @@ jobs:
     with:
       version_tag: ${{ github.ref_name }}
 
-  draft:
+  publish-crate:
     needs: assets
     runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.draft.outputs.verified }}
     permissions:
       actions: read
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Check all release assets and create a draft
-        shell: bash
-        run: |
-          tag="$GITHUB_REF_NAME"
-          gh run download "$GITHUB_RUN_ID" --pattern 'tree-*' --dir assets
-          files=()
-          for platform in Linux-amd64 Linux-arm64 macOS-amd64 macOS-arm64; do
-            files+=("assets/tree-$tag-$platform/tree-$tag-$platform.tar.gz")
-          done
-          for platform in Windows-64bit Windows-32bit Windows-arm64; do
-            files+=("assets/tree-${tag}_$platform-exe/tree-${tag}_$platform.exe")
-            for ext in msi zip; do
-              files+=("assets/tree-$tag-$platform-$ext/tree-$tag-$platform.$ext")
-            done
-          done
-          for file in "${files[@]}"; do
-            test -s "$file" || { echo "Missing or empty $file"; exit 1; }
-          done
-          gh release create "$tag" --verify-tag --draft --title "tree Release $tag" --generate-notes "${files[@]}"
-
-  publish-crate:
-    needs: draft
-    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
-      - name: Publish to crates.io
-        run: cargo publish --locked
+      - name: Upload and verify draft assets
+        id: draft
         env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'tree-*' --dir "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/scripts/release.py" draft
+      - name: Publish to crates.io
+        run: |
+          test -n "$VERIFIED_DRAFT"
+          cargo publish --locked
+        env:
+          VERIFIED_DRAFT: ${{ steps.draft.outputs.verified }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   publish-release:
@@ -84,7 +73,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Publish the verified draft
+        run: python3 scripts/release.py publish
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          VERIFIED_DRAFT: ${{ needs.publish-crate.outputs.verified }}
