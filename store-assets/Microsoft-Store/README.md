@@ -15,8 +15,8 @@ Documentation & assets for submission of [tree](https://github.com/peteretelej/t
 
 ## Build Process
 
-1. **Package**: Release executable → AdvancedInstaller → MSI package
-2. **Submit**: Upload MSI to Microsoft Store via Partner Center - https://partner.microsoft.com/en-us/dashboard/home
+1. **Package**: Build the MSIX/AppX package from the matching Advanced Installer project and release executable.
+2. **Submit**: Upload the MSIX/AppX package to Microsoft Store via Partner Center - https://partner.microsoft.com/en-us/dashboard/home
 3. **Requirements**: AdvancedInstaller license for full features
 
 ## Asset Generation

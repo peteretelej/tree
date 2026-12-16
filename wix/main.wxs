@@ -86,7 +86,7 @@
         <Directory Id='TARGETDIR' Name='SourceDir'>
             <Directory Id='$(var.PlatformProgramFilesFolder)' Name='PFiles'>
                 <Directory Id='APPLICATIONFOLDER' Name='Tree CLI'>
-                    <Component Id='License' Guid='*'>
+                    <Component Id='License' Guid='*' Win64='$(var.Win64)'>
                         <File Id='LicenseFile'
                             DiskId='1'
                             Source='wix\License.rtf'
@@ -142,7 +142,7 @@
             <Feature
                 Id='Environment'
                 Title='Add to PATH'
-                Description='Add Tree CLI to your PATH environment variable to use it from any command prompt.'
+                Description='Add Tree CLI to your PATH environment variable and run tree.exe to distinguish it from Windows tree.com.'
                 Level='1'
                 Absent='allow'>
                 <ComponentRef Id='Path'/>
