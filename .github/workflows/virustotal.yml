@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   monitor:
-    timeout-minutes: 260
+    # Leave time to invalidate a previous report if the scan times out.
+    timeout-minutes: 340
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -29,6 +30,7 @@ jobs:
 
     steps:
       - name: Validate release
+        timeout-minutes: 5
         env:
           RELEASE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
@@ -47,6 +49,7 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
       - name: Download release executables
+        timeout-minutes: 15
         run: |
           mkdir -p release-assets scan-targets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
@@ -72,6 +75,7 @@ jobs:
 
       - name: Submit and monitor executables
         id: scan
+        timeout-minutes: 300
         shell: bash
         run: |
           python <<'PY'
@@ -226,9 +230,10 @@ jobs:
           PY
 
       - name: Update release notes
-        if: success() && steps.scan.outputs.errors != '' && steps.scan.outputs.detections != ''
+        timeout-minutes: 10
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
         env:
-          ERRORS: ${{ steps.scan.outputs.errors }}
+          SCAN_COMPLETE: ${{ steps.scan.outcome == 'success' && steps.scan.outputs.errors == '0' && steps.scan.outputs.detections != '' }}
         run: |
           python <<'PY'
           import json
@@ -241,7 +246,7 @@ jobs:
           release = [os.environ["RELEASE_TAG"], "--repo", os.environ["GITHUB_REPOSITORY"]]
           metadata = subprocess.check_output(["gh", "release", "view", *release, "--json", "body"])
           body = json.loads(metadata)["body"] or ""
-          complete = os.environ["ERRORS"] == "0"
+          complete = os.environ["SCAN_COMPLETE"] == "true"
           if complete:
               results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
           else:
@@ -266,11 +271,13 @@ jobs:
 
       - name: Set monitoring status
         if: always()
+        timeout-minutes: 1
         env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
           DETECTIONS: ${{ steps.scan.outputs.detections }}
           ERRORS: ${{ steps.scan.outputs.errors }}
         run: |
-          if [[ "${ERRORS:-1}" != "0" ]]; then
+          if [[ "$SCAN_OUTCOME" != "success" || "${ERRORS:-1}" != "0" ]]; then
             echo "VirusTotal monitoring was incomplete."
             exit 1
           fi
