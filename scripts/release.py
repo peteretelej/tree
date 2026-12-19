@@ -30,7 +30,7 @@ def entries(endpoint):
     return [item for page in pages for item in page]
 
 
-def find_draft():
+def find_release():
     # The release's target_commitish is ignored for existing tags.
     target = api(f"repos/{repo}/git/ref/tags/{tag}")["object"]
     if target["type"] == "tag":
@@ -44,12 +44,21 @@ def find_draft():
         sys.exit(f"Multiple releases for {tag}")
     release = matches[0]
     if (
-        release["draft"] is not True
+        type(release["draft"]) is not bool
         or type(release["id"]) is not int
         or release["author"]["login"] != bot
         or not (release["body"] or "").startswith(marker)
     ):
-        sys.exit(f"Existing release for {tag} is not this run's draft")
+        sys.exit(f"Existing release for {tag} does not belong to this run")
+    return release
+
+
+def find_draft():
+    release = find_release()
+    if release is None:
+        return None
+    if not release["draft"]:
+        sys.exit(f"Release for {tag} is already published")
     return release["id"]
 
 
@@ -77,7 +86,7 @@ def assets(release_id, expected):
             or asset["label"]
             or asset["state"] not in ("starter", "uploaded")
         ):
-            sys.exit(f"Unexpected or unowned asset in draft {release_id}")
+            sys.exit(f"Unexpected or unowned asset in release {release_id}")
         found[name] = asset
     return found
 
@@ -86,9 +95,7 @@ def matches(asset, expected):
     return asset["state"] == "uploaded" and [asset["size"], asset["digest"]] == expected
 
 
-def verify(release_id, expected):
-    if release_id is None or find_draft() != release_id:
-        sys.exit(f"Draft {release_id} changed or disappeared")
+def verify_assets(release_id, expected):
     if set(expected) != {path.name for path in files()}:
         sys.exit("Invalid asset manifest")
     remote = assets(release_id, expected)
@@ -128,7 +135,9 @@ def draft():
             f"https://uploads.github.com/{releases}/{release_id}/assets?name={name}",
             "-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
         )
-    verify(release_id, expected)
+    if find_draft() != release_id:
+        sys.exit(f"Draft {release_id} changed or disappeared")
+    verify_assets(release_id, expected)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print("verified=" + json.dumps({"id": release_id, "assets": expected}), file=output)
 
@@ -136,8 +145,14 @@ def draft():
 def publish():
     verified = json.loads(os.environ["VERIFIED_DRAFT"])
     release_id = verified["id"]
-    verify(release_id, verified["assets"])
-    api(f"{releases}/{release_id}", "-X", "PATCH", "-F", "draft=false")
+    release = find_release()
+    if type(release_id) is not int or release is None or release["id"] != release_id:
+        sys.exit(f"Release {release_id} changed or disappeared")
+    if release["prerelease"] is not False:
+        sys.exit(f"Unexpected prerelease for {tag}")
+    verify_assets(release_id, verified["assets"])
+    if release["draft"]:
+        api(f"{releases}/{release_id}", "-X", "PATCH", "-F", "draft=false")
 
 
 def check_crate():
