@@ -50,6 +50,8 @@ def find_release():
         or not (release["body"] or "").startswith(marker)
     ):
         sys.exit(f"Existing release for {tag} does not belong to this run")
+    if release["prerelease"] is not False:
+        sys.exit(f"Unexpected prerelease for {tag}")
     return release
 
 
@@ -148,8 +150,6 @@ def publish():
     release = find_release()
     if type(release_id) is not int or release is None or release["id"] != release_id:
         sys.exit(f"Release {release_id} changed or disappeared")
-    if release["prerelease"] is not False:
-        sys.exit(f"Unexpected prerelease for {tag}")
     verify_assets(release_id, verified["assets"])
     if release["draft"]:
         api(f"{releases}/{release_id}", "-X", "PATCH", "-F", "draft=false")

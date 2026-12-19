@@ -84,6 +84,14 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             release.find_draft()
 
+    def test_draft_preparation_requires_a_stable_release(self):
+        self.record["draft"] = True
+        self.assertEqual(release.find_draft(), self.record["id"])
+        for value in (True, None, 0):
+            with self.subTest(prerelease=value), patch.dict(self.record, prerelease=value):
+                with self.assertRaisesRegex(SystemExit, "Unexpected prerelease"):
+                    release.find_draft()
+
 
 if __name__ == "__main__":
     unittest.main()
