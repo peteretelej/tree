@@ -1,0 +1,41 @@
+rust_tree 1.3.0
+
+tree is a cross-platform tree application and library that produces
+an indented directory listing of files.
+
+Source: https://github.com/peteretelej/tree
+
+Usage: tree [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  The path to the directory to list. [default: .]
+
+Options:
+  -a, --all                   Include hidden files.
+  -L, --level <LEVEL>         Descend only level directories deep.
+  -d, --directories           List directories only.
+  -i, --no-indent             Turn off file/directory indentation.
+  -s, --size                  Print the size of each file in bytes.
+  -H, --human-readable        Print the size in a more human-readable format.
+  -P, --pattern <PATTERN>     List only those files that match the wild-card pattern.
+  -I, --exclude <EXCLUDE>     Do not list files that match the wild-card pattern. May be repeated.
+  -f, --full-path             Prints the full path prefix for each file.
+  -C, --color                 Use built-in colors even when piping output.
+  -n, --no-color              Turn colorization off always (--no-color overrides --color).
+  -A, --ascii                 Use ASCII characters for the indentation lines instead of Unicode box drawing.
+  -t, --sort-by-time          Sort output by last modification time instead of alphabetically.
+  -r, --reverse               Reverse the sort order.
+  -D, --mod-date              Print the date of last modification.
+  -o, --output <OUTPUT_FILE>  Send output to filename.
+      --filelimit <#>         Do not descend directories that contain more than # entries.
+      --dirsfirst             List directories before files.
+  -F, --classify              Append indicator (one of */=@|%>) to entries.
+      --noreport              Omits printing of the file and directory report at the end of the tree listing.
+  -p                          Print the protections for each file (unix only).
+      --fromfile              Read listing from file/stdin
+      --icons                 Show icons for files and directories based on their type and extension.
+      --prune                 Prune directories with no matching files when using -P or -I. Has increased memory usage.
+      --matchdirs             Include directory names in -P pattern matching. Matched directories show all contents.
+      --gitignore             Exclude entries matching .gitignore rules.
+  -h, --help                  Print help
+  -V, --version               Print version

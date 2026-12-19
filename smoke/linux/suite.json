@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "prune.link",
+      "platforms": ["linux"],
+      "args": ["--prune", "-P", "*.rs", "/fixtures/root"],
+      "expect": {"stdout": "root\n└── keep.rs\n\n0 directories, 1 file\n"}
+    },
+    {
+      "id": "pipe",
+      "platforms": ["linux"],
+      "args": ["-F", "/fixtures/pipes"],
+      "expect": {"stdout": "pipes\n├── pipe|\n└── regular\n\n0 directories, 2 files\n"}
+    },
+    {
+      "id": "linux.pattern.class",
+      "platforms": ["linux"],
+      "args": ["-P", "[]|]*|*.rs", "/fixtures/class"],
+      "expect": {"stdout": "class\n├── ]tag\n├── a.rs\n└── |tag\n\n0 directories, 3 files\n"}
+    },
+    {
+      "id": "linux.socket",
+      "platforms": ["linux"],
+      "args": ["--classify", "/fixtures/sockets"],
+      "expect": {"stdout": "sockets\n└── service=\n\n0 directories, 1 file\n"}
+    },
+    {
+      "id": "linux.classify",
+      "platforms": ["linux"],
+      "args": ["-F", "/fixtures/modes"],
+      "expect": {"stdout": "modes\n├── docs/\n│   └── readme\n├── plain\n└── run*\n\n1 directory, 3 files\n"}
+    },
+    {
+      "id": "linux.permissions",
+      "platforms": ["linux"],
+      "args": ["-p", "/fixtures/modes"],
+      "expect": {"stdout": "modes\n[drwxr-xr-x] ├── docs\n[-rw-r-----] │   └── readme\n[-r--r--r--] ├── plain\n[-rwxr-xr-x] └── run\n\n1 directory, 3 files\n"}
+    },
+    {
+      "id": "linux.links",
+      "platforms": ["linux"],
+      "args": ["-F", "/fixtures/links"],
+      "expect": {"stdout": "links\n├── dangling@\n├── dir-link@\n└── file-link@\n\n1 directory, 2 files\n"}
+    },
+    {
+      "id": "linux.links.directories",
+      "platforms": ["linux"],
+      "args": ["-d", "--icons", "-F", "/fixtures/links"],
+      "expect": {"stdout": "links\n└── 📁 dir-link@\n\n1 directory\n"}
+    },
+    {
+      "id": "linux.links.no-descent",
+      "platforms": ["linux"],
+      "args": ["--dirsfirst", "--noreport", "/fixtures/links"],
+      "expect": {"stdout": "links\n├── dir-link\n├── dangling\n└── file-link\n"}
+    },
+    {
+      "id": "linux.full-path",
+      "platforms": ["linux"],
+      "args": ["-f", "/fixtures/my project"],
+      "expect": {"stdout": "/fixtures/my project\n├── /fixtures/my project/sub dir\n│   └── /fixtures/my project/sub dir/file name.txt\n└── /fixtures/my project/z.txt\n\n1 directory, 2 files\n"}
+    },
+    {
+      "id": "linux.full-path.flat",
+      "platforms": ["linux"],
+      "args": ["--full-path", "--no-indent", "--noreport", "/fixtures/my project"],
+      "expect": {"stdout": "/fixtures/my project\n/fixtures/my project/sub dir\n/fixtures/my project/sub dir/file name.txt\n/fixtures/my project/z.txt\n"}
+    },
+    {
+      "id": "linux.sort.time",
+      "platforms": ["linux"],
+      "args": ["-t", "/fixtures/times"],
+      "expect": {"stdout": "times\n├── z-old\n├── b-tie\n├── c-tie\n└── a-new\n\n0 directories, 4 files\n"}
+    },
+    {
+      "id": "linux.sort.time.reverse",
+      "platforms": ["linux"],
+      "args": ["--sort-by-time", "--reverse", "/fixtures/times"],
+      "expect": {"stdout": "times\n├── a-new\n├── c-tie\n├── b-tie\n└── z-old\n\n0 directories, 4 files\n"}
+    },
+    {
+      "id": "linux.sort.time.grouped",
+      "platforms": ["linux"],
+      "args": ["--dirsfirst", "-t", "/fixtures/grouped"],
+      "expect": {"stdout": "grouped\n├── zdir\n├── adir\n├── z-old\n└── a-new\n\n2 directories, 2 files\n"}
+    },
+    {
+      "id": "linux.sort.time.grouped.reverse",
+      "platforms": ["linux"],
+      "args": ["--dirsfirst", "-tr", "/fixtures/grouped"],
+      "expect": {"stdout": "grouped\n├── adir\n├── zdir\n├── a-new\n└── z-old\n\n2 directories, 2 files\n"}
+    },
+    {
+      "id": "linux.date",
+      "platforms": ["linux"],
+      "args": ["-D", "-P", "current|epoch|leap", "/fixtures/dates"],
+      "expect": {"stdout": "dates\n├── current [2023-11-14 22:13:20]\n├── epoch [1970-01-01 00:00:00]\n└── leap [2000-02-29 00:00:00]\n\n0 directories, 3 files\n"}
+    },
+    {
+      "id": "linux.date.before-epoch",
+      "platforms": ["linux"],
+      "args": ["--mod-date", "-P", "before", "/fixtures/dates"],
+      "expect": {"stdout": "dates\n└── before [1969-12-31 23:59:59]\n\n0 directories, 1 file\n"}
+    },
+    {
+      "id": "linux.date.next-century",
+      "platforms": ["linux"],
+      "args": ["-D", "-P", "future", "/fixtures/dates"],
+      "expect": {"stdout": "dates\n└── future [2100-03-01 00:00:00]\n\n0 directories, 1 file\n"}
+    },
+    {
+      "id": "linux.ignore.spaces.control",
+      "platforms": ["linux"],
+      "args": ["/fixtures/ignore"],
+      "expect": {"stdout": "ignore\n├── x\n├── x \n├── y\n└── y \n\n0 directories, 4 files\n"}
+    },
+    {
+      "id": "linux.ignore.spaces",
+      "platforms": ["linux"],
+      "args": ["--gitignore", "/fixtures/ignore"],
+      "expect": {"stdout": "ignore\n├── x\n└── y \n\n0 directories, 2 files\n"}
+    },
+    {
+      "id": "linux.denied.directory",
+      "platforms": ["linux"],
+      "args": ["/fixtures/blocked"],
+      "expect": {"exit": 1, "stdout": "blocked\n", "stderr": "Error: Permission denied (os error 13)\n"}
+    },
+    {
+      "id": "linux.denied.file",
+      "platforms": ["linux"],
+      "args": ["--fromfile", "/fixtures/private.txt"],
+      "expect": {"exit": 1, "stderr": "Error: Permission denied (os error 13)\n"}
+    },
+    {
+      "id": "linux.denied.output",
+      "platforms": ["linux"],
+      "args": ["-o", "/fixtures/private.txt", "/fixtures/project"],
+      "expect": {"exit": 1, "stderr": "Error: Permission denied (os error 13)\n"}
+    }
+  ]
+}

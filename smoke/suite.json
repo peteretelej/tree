@@ -1,0 +1,2689 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "cli.version",
+      "args": [
+        "--version"
+      ],
+      "expect": {
+        "stdout": "rust_tree 1.3.0\n"
+      }
+    },
+    {
+      "id": "cli.version.short",
+      "args": [
+        "-V"
+      ],
+      "expect": {
+        "stdout": "rust_tree 1.3.0\n"
+      }
+    },
+    {
+      "id": "cli.help",
+      "args": [
+        "--help"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "stdout": {
+          "file": "samples/help.txt"
+        }
+      }
+    },
+    {
+      "id": "cli.help.short",
+      "args": [
+        "-h"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "stdout": {
+          "file": "samples/help.txt"
+        }
+      }
+    },
+    {
+      "id": "list.empty",
+      "args": [],
+      "expect": {
+        "stdout": ".\n\n0 directories, 0 files\n"
+      }
+    },
+    {
+      "id": "list.cwd",
+      "args": [],
+      "input": {
+        "src/main.rs": "",
+        "z.log": "",
+        "a.txt": ""
+      },
+      "expect": {
+        "stdout": ".\n├── a.txt\n├── src\n│   └── main.rs\n└── z.log\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "list.nested-path",
+      "args": [
+        "work/my project/"
+      ],
+      "input": {
+        "work/my project/notes.txt": "",
+        "work/sibling": "",
+        "other": ""
+      },
+      "expect": {
+        "stdout": "my project\n└── notes.txt\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "list.option-terminator",
+      "args": [
+        "--",
+        "--all"
+      ],
+      "input": {
+        "--all/.hidden": "",
+        "--all/-a": "",
+        "unrelated": ""
+      },
+      "expect": {
+        "stdout": "--all\n└── -a\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "list.unicode",
+      "args": [
+        "project"
+      ],
+      "input": {
+        "project/a/b/first": "",
+        "project/a/b/last": "",
+        "project/a/c": "",
+        "project/z/end": ""
+      },
+      "expect": {
+        "stdout": "project\n├── a\n│   ├── b\n│   │   ├── first\n│   │   └── last\n│   └── c\n└── z\n    └── end\n\n3 directories, 4 files\n"
+      }
+    },
+    {
+      "id": "list.ascii",
+      "args": [
+        "-A",
+        "project"
+      ],
+      "input": {
+        "project/a/b/first": "",
+        "project/a/b/last": "",
+        "project/a/c": "",
+        "project/z/end": ""
+      },
+      "expect": {
+        "stdout": "project\n|-- a\n|   |-- b\n|   |   |-- first\n|   |   `-- last\n|   `-- c\n`-- z\n    `-- end\n\n3 directories, 4 files\n"
+      }
+    },
+    {
+      "id": "list.flat",
+      "args": [
+        "-i",
+        "project"
+      ],
+      "input": {
+        "project/a/b": "",
+        "project/c": ""
+      },
+      "expect": {
+        "stdout": "project\na\nb\nc\n\n1 directory, 2 files\n"
+      }
+    },
+    {
+      "id": "list.flat.no-report",
+      "args": [
+        "--no-indent",
+        "--ascii",
+        "--noreport",
+        "project"
+      ],
+      "input": {
+        "project/a/b": "",
+        "project/c": ""
+      },
+      "expect": {
+        "stdout": "project\na\nb\nc\n"
+      }
+    },
+    {
+      "id": "list.hidden.default",
+      "args": [
+        "project"
+      ],
+      "input": {
+        "project/.cfg/x": "",
+        "project/.env": "",
+        "project/src/.dot": "",
+        "project/src/main.rs": ""
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    └── main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "list.hidden.all",
+      "args": [
+        "--all",
+        "project"
+      ],
+      "input": {
+        "project/.cfg/x": "",
+        "project/.env": "",
+        "project/src/.dot": "",
+        "project/src/main.rs": ""
+      },
+      "expect": {
+        "stdout": "project\n├── .cfg\n│   └── x\n├── .env\n└── src\n    ├── .dot\n    └── main.rs\n\n2 directories, 4 files\n"
+      }
+    },
+    {
+      "id": "list.directories",
+      "args": [
+        "-d",
+        "project"
+      ],
+      "input": {
+        "project/.cfg/x": "",
+        "project/a": "",
+        "project/docs/one": "",
+        "project/src/lib/y": "",
+        "project/z": ""
+      },
+      "expect": {
+        "stdout": "project\n├── docs\n└── src\n    └── lib\n\n3 directories\n"
+      }
+    },
+    {
+      "id": "list.directories.empty",
+      "args": [
+        "--directories",
+        "project"
+      ],
+      "input": {
+        "project/file": "",
+        "project/.cfg/x": ""
+      },
+      "expect": {
+        "stdout": "project\n\n0 directories\n"
+      }
+    },
+    {
+      "id": "list.directories.hidden",
+      "args": [
+        "-adF",
+        "project"
+      ],
+      "input": {
+        "project/file": "",
+        "project/.cfg/x": ""
+      },
+      "expect": {
+        "stdout": "project\n└── .cfg/\n\n1 directory\n"
+      }
+    },
+    {
+      "id": "list.level.one",
+      "args": [
+        "-L",
+        "1",
+        "project"
+      ],
+      "input": {
+        "project/src/lib/y": "",
+        "project/src/a": "",
+        "project/root": ""
+      },
+      "expect": {
+        "stdout": "project\n├── root\n└── src\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "list.level.two",
+      "args": [
+        "--level=2",
+        "project"
+      ],
+      "input": {
+        "project/src/lib/y": "",
+        "project/src/a": "",
+        "project/root": ""
+      },
+      "expect": {
+        "stdout": "project\n├── root\n└── src\n    ├── a\n    └── lib\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "list.filelimit.boundary",
+      "args": [
+        "--filelimit",
+        "2",
+        "project"
+      ],
+      "input": {
+        "project/exact/a": "",
+        "project/exact/b": "",
+        "project/over/a": "",
+        "project/over/b": "",
+        "project/over/c": "",
+        "project/one/c": ""
+      },
+      "expect": {
+        "stdout": "project\n├── exact\n│   ├── a\n│   └── b\n├── one\n│   └── c\n└── over\n\n3 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "list.filelimit.raw",
+      "args": [
+        "--filelimit=1",
+        "project"
+      ],
+      "input": {
+        "project/src/deep/a": "",
+        "project/src/deep/.cfg": "",
+        "project/z": ""
+      },
+      "expect": {
+        "stdout": "project\n├── src\n│   └── deep\n└── z\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "list.filelimit.zero",
+      "args": [
+        "--filelimit",
+        "0",
+        "project"
+      ],
+      "input": {
+        "project/src/a": "",
+        "project/z": ""
+      },
+      "expect": {
+        "stdout": "project\n├── src\n└── z\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "sort.reverse",
+      "args": [
+        "-r",
+        "project"
+      ],
+      "input": {
+        "project/a": "",
+        "project/b/z": "",
+        "project/b/a": "",
+        "project/c": ""
+      },
+      "expect": {
+        "stdout": "project\n├── c\n├── b\n│   ├── z\n│   └── a\n└── a\n\n1 directory, 4 files\n"
+      }
+    },
+    {
+      "id": "sort.directories-first",
+      "args": [
+        "--dirsfirst",
+        "project"
+      ],
+      "input": {
+        "project/a": "",
+        "project/b/z/file": "",
+        "project/b/a": "",
+        "project/c": "",
+        "project/d/d": ""
+      },
+      "expect": {
+        "stdout": "project\n├── b\n│   ├── z\n│   │   └── file\n│   └── a\n├── d\n│   └── d\n├── a\n└── c\n\n3 directories, 5 files\n"
+      }
+    },
+    {
+      "id": "sort.groups-reversed",
+      "args": [
+        "--reverse",
+        "--dirsfirst",
+        "project"
+      ],
+      "input": {
+        "project/a": "",
+        "project/b/z": "",
+        "project/b/a": "",
+        "project/c": "",
+        "project/d/d": ""
+      },
+      "expect": {
+        "stdout": "project\n├── d\n│   └── d\n├── b\n│   ├── z\n│   └── a\n├── c\n└── a\n\n2 directories, 5 files\n"
+      }
+    },
+    {
+      "id": "display.size.bytes",
+      "args": [
+        "-s",
+        "project"
+      ],
+      "input": {
+        "project/a": "",
+        "project/b/utf8.txt": "é🦀\n",
+        "project/c": "one\r\ntwo\r\n"
+      },
+      "expect": {
+        "stdout": "project\n├── a [    0B]\n├── b\n│   └── utf8.txt [    7B]\n└── c [   10B]\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "display.size.human",
+      "args": [
+        "-H",
+        "project"
+      ],
+      "input": {
+        "project/empty": "",
+        "project/large": {
+          "file": "samples/1536.txt"
+        },
+        "project/small": "abc"
+      },
+      "expect": {
+        "stdout": "project\n├── empty [0 B]\n├── large [1.5 KB]\n└── small [3 B]\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "display.size.human-overrides-bytes",
+      "args": [
+        "--human-readable",
+        "--size",
+        "project"
+      ],
+      "input": {
+        "project/sample": {
+          "file": "samples/1536.txt"
+        }
+      },
+      "expect": {
+        "stdout": "project\n└── sample [1.5 KB]\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "display.permissions",
+      "args": [
+        "-p",
+        "project"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "project/src/lib.rs": "",
+        "project/z": ""
+      },
+      "expect": {
+        "stdout": "project\n[drwx------] ├── src\n[-rw-------] │   └── lib.rs\n[-rw-------] └── z\n\n1 directory, 2 files\n"
+      }
+    },
+    {
+      "id": "display.classify",
+      "args": [
+        "--classify",
+        "project"
+      ],
+      "input": {
+        "project/src/lib/a": "",
+        "project/z.sh": ""
+      },
+      "expect": {
+        "stdout": "project\n├── src/\n│   └── lib/\n│       └── a\n└── z.sh\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "display.color",
+      "args": [
+        "-C",
+        "project"
+      ],
+      "input": {
+        "project/a.ZIP": "",
+        "project/b/pic.png": "",
+        "project/notes": ""
+      },
+      "expect": {
+        "stdout": "project\n├── \u001b[31ma.ZIP\u001b[0m\n├── \u001b[1;34mb\u001b[0m\n│   └── \u001b[33mpic.png\u001b[0m\n└── notes\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "display.color.off-last",
+      "args": [
+        "--color",
+        "--no-color",
+        "project"
+      ],
+      "input": {
+        "project/images/pic.png": ""
+      },
+      "expect": {
+        "stdout": "project\n└── images\n    └── pic.png\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "display.color.off-first",
+      "args": [
+        "-nC",
+        "project"
+      ],
+      "input": {
+        "project/images/pic.png": ""
+      },
+      "expect": {
+        "stdout": "project\n└── images\n    └── pic.png\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "display.icons",
+      "args": [
+        "--icons",
+        "project"
+      ],
+      "input": {
+        "project/Cargo.toml": "",
+        "project/config.toml": "",
+        "project/misc.unknown": "",
+        "project/src/main.RS": "",
+        "project/unknown": ""
+      },
+      "expect": {
+        "stdout": "project\n├── 📦 Cargo.toml\n├── ⚙️ config.toml\n├── 📄 misc.unknown\n├── 📁 src\n│   └── 🦀 main.RS\n└── 📄 unknown\n\n1 directory, 5 files\n"
+      }
+    },
+    {
+      "id": "display.icons.git-dotfiles",
+      "args": [
+        "--icons",
+        "-a",
+        "project"
+      ],
+      "input": {
+        "project/.gitattributes": "",
+        "project/.gitignore": "",
+        "project/gitignore": ""
+      },
+      "expect": {
+        "stdout": "project\n├── 🙈 .gitattributes\n├── 🙈 .gitignore\n└── 📄 gitignore\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "display.decorations",
+      "args": [
+        "--icons",
+        "--color",
+        "-F",
+        "--size",
+        "--noreport",
+        "project"
+      ],
+      "input": {
+        "project/assets/img.png": "PNG"
+      },
+      "expect": {
+        "stdout": "project\n└── \u001b[1;34m📁 assets\u001b[0m/\n    └── \u001b[33m🖼️ img.png\u001b[0m [    3B]\n"
+      }
+    },
+    {
+      "id": "output.file",
+      "args": [
+        "--ascii",
+        "-o",
+        "report.txt",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/debug.log": "",
+        "keep": "saved\n"
+      },
+      "expect": {
+        "files": {
+          "report.txt": "project\n|-- debug.log\n`-- src\n    `-- main.rs\n\n1 directory, 2 files\n"
+        }
+      }
+    },
+    {
+      "id": "output.overwrite",
+      "args": [
+        "--output",
+        "reports/new report.txt",
+        "--noreport",
+        "project"
+      ],
+      "input": {
+        "project/a": "original",
+        "reports/new report.txt": "This old report is longer than its replacement.\n",
+        "reports/keep": "saved\n"
+      },
+      "expect": {
+        "files": {
+          "reports/new report.txt": "project\n└── a\n"
+        }
+      }
+    },
+    {
+      "id": "output.to-directory",
+      "args": [
+        "-o",
+        "reports",
+        "project"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "project/a": "",
+        "reports/saved.txt": "keep\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Is a directory (os error 21)\n"
+      }
+    },
+    {
+      "id": "output.missing-parent",
+      "args": [
+        "-o",
+        "gone/report",
+        "project"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "project/a": ""
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n",
+        "files": {
+          "gone/report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "output.preserve-on-missing-root",
+      "args": [
+        "-o",
+        "report",
+        "missing-dir"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "output.absent-on-invalid-root",
+      "args": [
+        "--output",
+        "report",
+        "file"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "file": "file, not directory\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Not a directory (os error 20)\n",
+        "files": {
+          "report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "list.missing",
+      "args": [
+        "missing-dir"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "keep": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stdout": "missing-dir\n",
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "list.missing.full-path",
+      "args": [
+        "-f",
+        "missing-dir"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "list.file-as-root",
+      "args": [
+        "file"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "file": "keep\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stdout": "file\n",
+        "stderr": "Error: Not a directory (os error 20)\n"
+      }
+    },
+    {
+      "id": "cli.unknown",
+      "args": [
+        "--invalid-flag"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: unexpected argument '--invalid-flag' found\n\n  tip: to pass '--invalid-flag' as a value, use '-- --invalid-flag'\n\nUsage: tree [OPTIONS] [PATH]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.extra-path",
+      "args": [
+        "A",
+        "B"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: unexpected argument 'B' found\n\nUsage: tree [OPTIONS] [PATH]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.duplicate-flag",
+      "args": [
+        "-a",
+        "--all"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: the argument '--all' cannot be used multiple times\n\nUsage: tree [OPTIONS] [PATH]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.level.missing",
+      "args": [
+        "-L"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: a value is required for '--level <LEVEL>' but none was supplied\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.level.invalid",
+      "args": [
+        "-o",
+        "report",
+        "-L",
+        "invalid"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value 'invalid' for '--level <LEVEL>': invalid digit found in string\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.level.zero",
+      "args": [
+        "-L",
+        "0",
+        "project"
+      ],
+      "input": {
+        "project/child/file": ""
+      },
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value '0' for '--level <LEVEL>': 0 is not in 1..=4294967295\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.level.overflow",
+      "args": [
+        "--level=4294967296"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value '4294967296' for '--level <LEVEL>': 4294967296 is not in 1..=4294967295\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.filelimit.missing",
+      "args": [
+        "--filelimit"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: a value is required for '--filelimit <#>' but none was supplied\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.filelimit.negative",
+      "args": [
+        "--filelimit=-1"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value '-1' for '--filelimit <#>': invalid digit found in string\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.filelimit.overflow",
+      "args": [
+        "--filelimit=18446744073709551616"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value '18446744073709551616' for '--filelimit <#>': number too large to fit in target type\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "cli.output.missing",
+      "args": [
+        "-o"
+      ],
+      "expect": {
+        "exit": 2,
+        "stderr": "error: a value is required for '--output <OUTPUT_FILE>' but none was supplied\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ignore.control",
+      "args": [
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/docs/guide.md": "",
+        "project/debug.log": "",
+        "project/.hidden": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "stdout": "project\n├── debug.log\n├── docs\n│   └── guide.md\n└── src\n    └── main.rs\n\n2 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "ignore.enabled",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/docs/guide.md": "",
+        "project/debug.log": "",
+        "project/.hidden": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "stdout": "project\n├── docs\n│   └── guide.md\n└── src\n    └── main.rs\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "prune",
+      "args": [
+        "--prune",
+        "-P",
+        "*.rs",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/docs/guide.md": "",
+        "project/debug.log": "",
+        "project/.hidden": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    └── main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.stdin",
+      "args": [
+        "--fromfile",
+        "--prune",
+        "-P",
+        "*.rs"
+      ],
+      "stdin": "src/main.rs\ndocs/guide.md\ndebug.log\n.hidden\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "pattern.class",
+      "args": [
+        "-P",
+        "[]|]*|*.rs",
+        "class"
+      ],
+      "input": {
+        "class/]tag": "",
+        "class/a.rs": "",
+        "class/skip.txt": ""
+      },
+      "expect": {
+        "stdout": "class\n├── ]tag\n└── a.rs\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "pattern.class.stdin",
+      "args": [
+        "--fromfile",
+        "-P",
+        "[]|]*|*.rs"
+      ],
+      "stdin": "]tag\na.rs\nskip.txt\n|tag\n",
+      "expect": {
+        "stdout": ".\n├── ]tag\n├── a.rs\n└── |tag\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "exclude.class.stdin",
+      "args": [
+        "--fromfile",
+        "-I",
+        "[]|]*|*.rs"
+      ],
+      "stdin": "]tag\na.rs\nskip.txt\n|tag\n",
+      "expect": {
+        "stdout": ".\n└── skip.txt\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "pattern.negated-class.stdin",
+      "args": [
+        "--fromfile",
+        "-P",
+        "[!]|]*|*.rs"
+      ],
+      "stdin": "]tag\na.rs\nskip.txt\n|tag\n]x.rs\n",
+      "expect": {
+        "stdout": ".\n├── ]x.rs\n├── a.rs\n└── skip.txt\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "pattern.invalid",
+      "args": [
+        "-P",
+        "[",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/docs/guide.md": "",
+        "project/debug.log": "",
+        "project/.hidden": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Invalid pattern: -P: \"[\": Pattern syntax error near position 0: invalid range pattern\n"
+      }
+    },
+    {
+      "id": "exclude.invalid",
+      "args": [
+        "-I",
+        "*.tmp|[",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/docs/guide.md": "",
+        "project/debug.log": "",
+        "project/.hidden": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Invalid pattern: -I: \"[\": Pattern syntax error near position 0: invalid range pattern\n"
+      }
+    },
+    {
+      "id": "pattern.repeated",
+      "args": [
+        "--pattern",
+        "*.rs|*.md",
+        "-P",
+        "*.txt",
+        "--exclude",
+        "build|cache",
+        "-I",
+        "omit.*",
+        "project"
+      ],
+      "input": {
+        "project/a.rs": "",
+        "project/b.md": "",
+        "project/c.txt": "",
+        "project/d.log": "",
+        "project/omit.rs": "",
+        "project/build/also.rs": "",
+        "project/cache/also.md": ""
+      },
+      "expect": {
+        "stdout": "project\n├── a.rs\n├── b.md\n└── c.txt\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "pattern.repeated.stdin",
+      "args": [
+        "--fromfile",
+        "--pattern",
+        "*.rs|*.md",
+        "-P",
+        "*.txt",
+        "--exclude",
+        "build|cache",
+        "-I",
+        "omit.*"
+      ],
+      "stdin": "a.rs\nb.md\nc.txt\nd.log\nomit.rs\nbuild/also.rs\ncache/also.md\n",
+      "expect": {
+        "stdout": ".\n├── a.rs\n├── b.md\n└── c.txt\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "exclude.empty-alternatives",
+      "args": [
+        "-I",
+        "|foo||bar|",
+        "project"
+      ],
+      "input": {
+        "project/foo": "",
+        "project/bar": "",
+        "project/baz": ""
+      },
+      "expect": {
+        "stdout": "project\n└── baz\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "exclude.empty-alternatives.stdin",
+      "args": [
+        "--fromfile",
+        "-I",
+        "|foo||bar|"
+      ],
+      "stdin": "foo\nbar\nbaz\n",
+      "expect": {
+        "stdout": ".\n└── baz\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "pattern.leading-space",
+      "args": [
+        "-P",
+        " leading|keep",
+        "project"
+      ],
+      "input": {
+        "project/ leading": "",
+        "project/leading": "",
+        "project/keep": ""
+      },
+      "expect": {
+        "stdout": "project\n├──  leading\n└── keep\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "pattern.leading-space.stdin",
+      "args": [
+        "--fromfile",
+        "-P",
+        " leading|keep"
+      ],
+      "stdin": " leading\nleading\nkeep\n",
+      "expect": {
+        "stdout": ".\n├──  leading\n└── keep\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "exclude.trailing-space.stdin",
+      "args": [
+        "--fromfile",
+        "-I",
+        "end "
+      ],
+      "stdin": "end\nend \nother\n",
+      "expect": {
+        "stdout": ".\n├── end\n└── other\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "pattern.empty",
+      "args": [
+        "-P",
+        "",
+        "project"
+      ],
+      "input": {
+        "project/a.rs": "",
+        "project/b.txt": ""
+      },
+      "expect": {
+        "stdout": "project\n\n0 directories, 0 files\n"
+      }
+    },
+    {
+      "id": "pattern.no-prune",
+      "args": [
+        "-P",
+        "*.rs",
+        "project"
+      ],
+      "input": {
+        "project/a/keep.rs": "",
+        "project/z/drop.log": ""
+      },
+      "expect": {
+        "stdout": "project\n├── a\n│   └── keep.rs\n└── z\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "pattern.no-prune.stdin",
+      "args": [
+        "--fromfile",
+        "-P",
+        "*.rs"
+      ],
+      "stdin": "a/keep.rs\nz/drop.log\n",
+      "expect": {
+        "stdout": ".\n├── a\n│   └── keep.rs\n└── z\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.no-filter",
+      "args": [
+        "--prune",
+        "project"
+      ],
+      "input": {
+        "project/a/keep.rs": "",
+        "project/z/.hidden": ""
+      },
+      "expect": {
+        "stdout": "project\n├── a\n│   └── keep.rs\n└── z\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.no-filter.stdin",
+      "args": [
+        "--fromfile",
+        "--prune"
+      ],
+      "stdin": "a/keep.rs\nz/.hidden\n",
+      "expect": {
+        "stdout": ".\n├── a\n│   └── keep.rs\n└── z\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.exclude",
+      "args": [
+        "--prune",
+        "--exclude",
+        "*.log",
+        "project"
+      ],
+      "input": {
+        "project/a/keep.rs": "",
+        "project/z/drop.log": ""
+      },
+      "expect": {
+        "stdout": "project\n└── a\n    └── keep.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.exclude.stdin",
+      "args": [
+        "--fromfile",
+        "--prune",
+        "--exclude",
+        "*.log"
+      ],
+      "stdin": "a/keep.rs\nz/drop.log\n",
+      "expect": {
+        "stdout": ".\n└── a\n    └── keep.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.visibility",
+      "args": [
+        "--prune",
+        "-P",
+        "*.rs",
+        "-I",
+        "build",
+        "project"
+      ],
+      "input": {
+        "project/.hidden/a.rs": "",
+        "project/build/b.rs": "",
+        "project/src/c.rs": ""
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    └── c.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "prune.visibility.stdin",
+      "args": [
+        "--fromfile",
+        "--prune",
+        "-P",
+        "*.rs",
+        "-I",
+        "build"
+      ],
+      "stdin": ".hidden/a.rs\nbuild/b.rs\nsrc/c.rs\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── c.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "matchdirs.nested",
+      "args": [
+        "--matchdirs",
+        "-P",
+        "src",
+        "--prune",
+        "project"
+      ],
+      "input": {
+        "project/outer/src/direct.txt": "",
+        "project/outer/src/sub/skip.txt": "",
+        "project/outer/src/sub/src/leaf.txt": "",
+        "project/z/drop.txt": ""
+      },
+      "expect": {
+        "stdout": "project\n└── outer\n    └── src\n        ├── direct.txt\n        └── sub\n            └── src\n                └── leaf.txt\n\n4 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "matchdirs.nested.stdin",
+      "args": [
+        "--fromfile",
+        "--matchdirs",
+        "-P",
+        "src",
+        "--prune"
+      ],
+      "stdin": "outer/src/direct.txt\nouter/src/sub/skip.txt\nouter/src/sub/src/leaf.txt\nz/drop.txt\n",
+      "expect": {
+        "stdout": ".\n└── outer\n    └── src\n        ├── direct.txt\n        └── sub\n            └── src\n                └── leaf.txt\n\n4 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "matchdirs.exclude",
+      "args": [
+        "--matchdirs",
+        "-P",
+        "src",
+        "-I",
+        "*.tmp",
+        "project"
+      ],
+      "input": {
+        "project/src/direct.txt": "",
+        "project/src/drop.tmp": "",
+        "project/src/sub/skip.txt": "",
+        "project/other/drop.txt": ""
+      },
+      "expect": {
+        "stdout": "project\n├── other\n└── src\n    ├── direct.txt\n    └── sub\n\n3 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "matchdirs.exclude.stdin",
+      "args": [
+        "--fromfile",
+        "--matchdirs",
+        "-P",
+        "src",
+        "-I",
+        "*.tmp"
+      ],
+      "stdin": "src/direct.txt\nsrc/drop.tmp\nsrc/sub/skip.txt\nother/drop.txt\n",
+      "expect": {
+        "stdout": ".\n├── other\n└── src\n    ├── direct.txt\n    └── sub\n\n3 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.nested-anchor",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/left/drop.rs": "",
+        "project/left/sub/drop.rs": "",
+        "project/right/drop.rs": "",
+        "project/left/.ignore": "/drop.rs\n"
+      },
+      "expect": {
+        "stdout": "project\n├── left\n│   └── sub\n│       └── drop.rs\n└── right\n    └── drop.rs\n\n3 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.nested-negation",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/left/keep.log": "",
+        "project/left/drop.log": "",
+        "project/right/keep.log": "",
+        "project/right/ok.rs": "",
+        "project/.gitignore": "*.log\n",
+        "project/left/.gitignore": "!keep.log\n"
+      },
+      "expect": {
+        "stdout": "project\n├── left\n│   └── keep.log\n└── right\n    └── ok.rs\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.nested-path",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/left/src/generated/a.rs": "",
+        "project/left/src/main.rs": "",
+        "project/right/src/generated/b.rs": "",
+        "project/left/.gitignore": "src/generated/\n"
+      },
+      "expect": {
+        "stdout": "project\n├── left\n│   └── src\n│       └── main.rs\n└── right\n    └── src\n        └── generated\n            └── b.rs\n\n5 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.precedence",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/drop.log": "",
+        "project/keep.log": "",
+        "project/drop.tmp": "",
+        "project/main.rs": "",
+        "project/.gitignore": "*.log\n",
+        "project/.ignore": "!keep.log\n*.tmp\n"
+      },
+      "expect": {
+        "stdout": "project\n├── keep.log\n└── main.rs\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.directory-only",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/build/restore.txt": "",
+        "project/sub/build": "",
+        "project/other.txt": "",
+        "project/.gitignore": "build/\n!build/restore.txt\n"
+      },
+      "expect": {
+        "stdout": "project\n├── other.txt\n└── sub\n    └── build\n\n1 directory, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.escapes",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/visible": "",
+        "project/x.tmp": "",
+        "project/#hash": "",
+        "project/!bang": "",
+        "project/space name": "",
+        "project/.ignore": "﻿*.tmp\r\n# comment\r\n\\#hash\r\n\\!bang\r\nspace\\ name\r\n"
+      },
+      "expect": {
+        "stdout": "project\n└── visible\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.prune",
+      "args": [
+        "--gitignore",
+        "--prune",
+        "project"
+      ],
+      "input": {
+        "project/logs/debug.log": "",
+        "project/mixed/debug.log": "",
+        "project/mixed/keep.rs": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "stdout": "project\n└── mixed\n    └── keep.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.matchdirs",
+      "args": [
+        "--gitignore",
+        "--matchdirs",
+        "-P",
+        "src",
+        "project"
+      ],
+      "input": {
+        "project/src/drop.tmp": "",
+        "project/src/keep.txt": "",
+        "project/src/sub/skip.txt": "",
+        "project/.gitignore": "*.tmp\n"
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    ├── keep.txt\n    └── sub\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.pattern",
+      "args": [
+        "--gitignore",
+        "-P",
+        "*.rs",
+        "project"
+      ],
+      "input": {
+        "project/generated.rs": "",
+        "project/src/generated.rs": "",
+        "project/src/main.rs": "",
+        "project/src/readme.md": "",
+        "project/.gitignore": "**/generated.rs\n"
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    └── main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.filelimit-over",
+      "args": [
+        "--gitignore",
+        "--filelimit",
+        "2",
+        "project"
+      ],
+      "input": {
+        "project/nested/drop.rs": "",
+        "project/nested/keep.rs": "",
+        "project/nested/.ignore": "drop.rs\n"
+      },
+      "expect": {
+        "stdout": "project\n└── nested\n\n1 directory, 0 files\n"
+      }
+    },
+    {
+      "id": "ignore.filelimit-at",
+      "args": [
+        "--gitignore",
+        "--filelimit",
+        "3",
+        "project"
+      ],
+      "input": {
+        "project/nested/drop.rs": "",
+        "project/nested/keep.rs": "",
+        "project/nested/.ignore": "drop.rs\n"
+      },
+      "expect": {
+        "stdout": "project\n└── nested\n    └── keep.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "ignore.filelimit-prune",
+      "args": [
+        "--gitignore",
+        "--filelimit",
+        "2",
+        "--prune",
+        "project"
+      ],
+      "input": {
+        "project/nested/drop.rs": "",
+        "project/nested/keep.rs": "",
+        "project/nested/.ignore": "drop.rs\n"
+      },
+      "expect": {
+        "stdout": "project\n\n0 directories, 0 files\n"
+      }
+    },
+    {
+      "id": "ignore.case-sensitive",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/trace.LOG": "",
+        "project/errors.log": "",
+        "project/.gitignore": "*.log\n"
+      },
+      "expect": {
+        "stdout": "project\n└── trace.LOG\n\n0 directories, 1 file\n"
+      },
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "id": "ignore.virtual",
+      "args": [
+        "--fromfile",
+        "--gitignore"
+      ],
+      "input": {
+        ".gitignore": "*.log\n",
+        ".ignore": "*.rs\n"
+      },
+      "stdin": "main.rs\ntrace.log\n",
+      "expect": {
+        "stdout": ".\n├── main.rs\n└── trace.log\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.show-hidden",
+      "args": [
+        "-a",
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/.gitignore": ".omit\n",
+        "project/.omit": "",
+        "project/.visible": ""
+      },
+      "expect": {
+        "stdout": "project\n├── .gitignore\n└── .visible\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "ignore.anchored",
+      "args": [
+        "--gitignore",
+        "project"
+      ],
+      "input": {
+        "project/.gitignore": "/drop.log\n",
+        "project/drop.log": "",
+        "project/app/drop.log": ""
+      },
+      "expect": {
+        "stdout": "project\n└── app\n    └── drop.log\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "import.parents",
+      "args": [
+        "--fromfile",
+        "list"
+      ],
+      "input": {
+        "list": "src\nsrc/main.rs\ndocs/help.md\n"
+      },
+      "expect": {
+        "stdout": ".\n├── docs\n│   └── help.md\n└── src\n    └── main.rs\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.stdin",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "src/main.rs\nsrc\ndocs/help.md\n",
+      "expect": {
+        "stdout": ".\n├── docs\n│   └── help.md\n└── src\n    └── main.rs\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.dot",
+      "args": [
+        "--fromfile",
+        "."
+      ],
+      "stdin": "docs/help.md\nsrc/main.rs",
+      "expect": {
+        "stdout": ".\n├── docs\n│   └── help.md\n└── src\n    └── main.rs\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.file-priority",
+      "args": [
+        "--fromfile",
+        "my list"
+      ],
+      "input": {
+        "my list": "only.txt\n"
+      },
+      "stdin": "wrong.txt\n",
+      "expect": {
+        "stdout": ".\n└── only.txt\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "import.empty",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "",
+      "expect": {
+        "stdout": ".\n\n0 directories, 0 files\n"
+      }
+    },
+    {
+      "id": "import.whitespace",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "\r\n \n\t\n.\n./\n",
+      "expect": {
+        "stdout": ".\n\n0 directories, 0 files\n"
+      }
+    },
+    {
+      "id": "import.duplicates",
+      "args": [
+        "--fromfile",
+        "-F"
+      ],
+      "stdin": "./a/\na/b\na/b\n./a/b\nz/\n",
+      "expect": {
+        "stdout": ".\n├── a/\n│   └── b\n└── z/\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "import.drive",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "C:\\Windows\\Temp\\dir dir dir\\directory directory\r\n",
+      "expect": {
+        "stdout": ".\n└── C\n    └── Windows\n        └── Temp\n            └── dir dir dir\n                └── directory directory\n\n4 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "import.separators",
+      "args": [
+        "--fromfile",
+        "-f"
+      ],
+      "stdin": "//server//share///leaf\n.\\src\\lib.rs\n",
+      "expect": {
+        "stdout": ".\n├── server\n│   └── server/share\n│       └── server/share/leaf\n└── src\n    └── src/lib.rs\n\n3 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.windows-directory",
+      "args": [
+        "--fromfile",
+        "-F"
+      ],
+      "stdin": "docs\\\r\nempty\\\r\ndocs\\file.txt\r\n",
+      "expect": {
+        "stdout": ".\n├── docs/\n│   └── file.txt\n└── empty/\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "import.bom",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "﻿first.txt\r\n﻿second.txt\r\n",
+      "expect": {
+        "stdout": ".\n├── first.txt\n└── ﻿second.txt\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.unicode",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "école/été.txt\n東京/花.txt\n",
+      "expect": {
+        "stdout": ".\n├── école\n│   └── été.txt\n└── 東京\n    └── 花.txt\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "import.colons",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "1:note\na:b.txt\né:note\n",
+      "expect": {
+        "stdout": ".\n├── 1:note\n├── a:b.txt\n└── é:note\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "import.spaces",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": " lead \r\nname  with  gaps\ntrailing \n",
+      "expect": {
+        "stdout": ".\n├──  lead \n├── name  with  gaps\n└── trailing \n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "import.literal-names",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "docs/readme\nlib/mod.rs\n-a\n",
+      "expect": {
+        "stdout": ".\n├── -a\n├── docs\n│   └── readme\n└── lib\n    └── mod.rs\n\n2 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "import.overlap",
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "list"
+      ],
+      "input": {
+        "list": "src\nsrc/main.rs\ndocs/help.md\n"
+      },
+      "expect": {
+        "files": {
+          "list": ".\n├── docs\n│   └── help.md\n└── src\n    └── main.rs\n\n2 directories, 2 files\n"
+        }
+      }
+    },
+    {
+      "id": "import.overlap-alias",
+      "args": [
+        "--fromfile",
+        "./list",
+        "-o",
+        "list"
+      ],
+      "input": {
+        "list": "keep.txt\n"
+      },
+      "expect": {
+        "files": {
+          "list": ".\n└── keep.txt\n\n0 directories, 1 file\n"
+        }
+      }
+    },
+    {
+      "id": "import.save",
+      "args": [
+        "--fromfile",
+        "list",
+        "--output",
+        "report"
+      ],
+      "input": {
+        "list": "keep.txt\n",
+        "report": "prior report that should be fully replaced with the new output, without trailing data\n"
+      },
+      "expect": {
+        "files": {
+          "report": ".\n└── keep.txt\n\n0 directories, 1 file\n"
+        }
+      }
+    },
+    {
+      "id": "import.save-stdin",
+      "args": [
+        "--fromfile",
+        "-o",
+        "out"
+      ],
+      "stdin": "a/b\n",
+      "expect": {
+        "files": {
+          "out": ".\n└── a\n    └── b\n\n1 directory, 1 file\n"
+        }
+      }
+    },
+    {
+      "id": "import.missing",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "missing",
+        "-o",
+        "report"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "import.missing-absent",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "missing",
+        "-o",
+        "report"
+      ],
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n",
+        "files": {
+          "report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "import.missing-stdout",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "missing"
+      ],
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "import.input-directory",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "folder",
+        "-o",
+        "report"
+      ],
+      "input": {
+        "folder/file": "data",
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Is a directory (os error 21)\n"
+      }
+    },
+    {
+      "id": "import.output-directory",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "folder"
+      ],
+      "input": {
+        "list": "src\nsrc/main.rs\ndocs/help.md\n",
+        "folder/file": "data"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Is a directory (os error 21)\n"
+      }
+    },
+    {
+      "id": "import.output-missing-parent",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "absent/report"
+      ],
+      "input": {
+        "list": "src\nsrc/main.rs\ndocs/help.md\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n",
+        "files": {
+          "absent/report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "import.invalid-input",
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "report"
+      ],
+      "input": {
+        "list": {
+          "file": "samples/invalid-utf8.bin"
+        },
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
+      "id": "import.invalid-stdin",
+      "args": [
+        "--fromfile",
+        "-o",
+        "report"
+      ],
+      "stdin": {
+        "file": "samples/invalid-utf8.bin"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: stream did not contain valid UTF-8\n",
+        "files": {
+          "report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "import.invalid-overlap",
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "list"
+      ],
+      "input": {
+        "list": {
+          "file": "samples/invalid-utf8.bin"
+        }
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
+      "id": "import.invalid-before-output",
+      "platforms": [
+        "linux"
+      ],
+      "args": [
+        "--fromfile",
+        "list",
+        "-o",
+        "folder"
+      ],
+      "input": {
+        "list": {
+          "file": "samples/invalid-utf8.bin"
+        },
+        "folder/file": "sentinel"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
+      "id": "virtual.ascii",
+      "args": [
+        "--fromfile",
+        "-A"
+      ],
+      "stdin": "a/x\na/y\nb\n",
+      "expect": {
+        "stdout": ".\n|-- a\n|   |-- x\n|   `-- y\n`-- b\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.full-path",
+      "args": [
+        "--fromfile",
+        "-f"
+      ],
+      "stdin": "src/bin/main.rs\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── src/bin\n        └── src/bin/main.rs\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "virtual.flat",
+      "args": [
+        "--fromfile",
+        "--no-indent",
+        "--full-path",
+        "--noreport"
+      ],
+      "stdin": "a/x\na/y\nb\n",
+      "expect": {
+        "stdout": ".\na\na/x\na/y\nb\n"
+      }
+    },
+    {
+      "id": "virtual.directories",
+      "args": [
+        "--fromfile",
+        "-d"
+      ],
+      "stdin": "root.txt\nnested/inner/file\n",
+      "expect": {
+        "stdout": ".\n└── nested\n    └── inner\n\n2 directories\n"
+      }
+    },
+    {
+      "id": "virtual.dirsfirst",
+      "args": [
+        "--fromfile",
+        "--dirsfirst"
+      ],
+      "stdin": "b.txt\nz/child\n",
+      "expect": {
+        "stdout": ".\n├── z\n│   └── child\n└── b.txt\n\n1 directory, 2 files\n"
+      }
+    },
+    {
+      "id": "virtual.reverse",
+      "args": [
+        "--fromfile",
+        "-r"
+      ],
+      "stdin": "a/x\na/y\nb\n",
+      "expect": {
+        "stdout": ".\n├── b\n└── a\n    ├── y\n    └── x\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.groups-reversed",
+      "args": [
+        "--fromfile",
+        "--dirsfirst",
+        "--reverse"
+      ],
+      "stdin": "a/child\nd/child\nc.txt\nz.txt\n",
+      "expect": {
+        "stdout": ".\n├── d\n│   └── child\n├── a\n│   └── child\n├── z.txt\n└── c.txt\n\n2 directories, 4 files\n"
+      }
+    },
+    {
+      "id": "virtual.filelimit",
+      "args": [
+        "--fromfile",
+        "--filelimit",
+        "2"
+      ],
+      "stdin": "a/x\na/y\nb/x\nb/y\nb/z\nc\n",
+      "expect": {
+        "stdout": ".\n├── a\n│   ├── x\n│   └── y\n├── b\n└── c\n\n2 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.filelimit-hidden",
+      "args": [
+        "--fromfile",
+        "--filelimit",
+        "1"
+      ],
+      "stdin": "a/show\na/.hidden\nb/show\n",
+      "expect": {
+        "stdout": ".\n├── a\n└── b\n    └── show\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "virtual.level",
+      "args": [
+        "--fromfile",
+        "-L",
+        "1"
+      ],
+      "stdin": "a/x\na/y\nb\n",
+      "expect": {
+        "stdout": ".\n├── a\n└── b\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "virtual.level-two",
+      "args": [
+        "--fromfile",
+        "--level=2"
+      ],
+      "stdin": "a/b/c\na/f\nz\n",
+      "expect": {
+        "stdout": ".\n├── a\n│   ├── b\n│   └── f\n└── z\n\n2 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "virtual.level-zero",
+      "args": [
+        "--fromfile",
+        "-L",
+        "0"
+      ],
+      "stdin": "a/x\na/y\nb\n",
+      "expect": {
+        "exit": 2,
+        "stderr": "error: invalid value '0' for '--level <LEVEL>': 0 is not in 1..=4294967295\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "virtual.hidden",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "src/.secret\nsrc/main.rs\n.cache/item\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "virtual.all",
+      "args": [
+        "--fromfile",
+        "--all"
+      ],
+      "stdin": "src/.secret\nsrc/main.rs\n.cache/item\n",
+      "expect": {
+        "stdout": ".\n├── .cache\n│   └── item\n└── src\n    ├── .secret\n    └── main.rs\n\n2 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.color",
+      "args": [
+        "--fromfile",
+        "--color",
+        "-F"
+      ],
+      "stdin": "src/main.rs\narchive.ZIP\nlogo.png\n",
+      "expect": {
+        "stdout": ".\n├── \u001b[31marchive.ZIP\u001b[0m\n├── \u001b[33mlogo.png\u001b[0m\n└── \u001b[1;34msrc\u001b[0m/\n    └── main.rs\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.no-color",
+      "args": [
+        "--fromfile",
+        "-C",
+        "-n",
+        "-F"
+      ],
+      "stdin": "src/main.rs\narchive.ZIP\nlogo.png\n",
+      "expect": {
+        "stdout": ".\n├── archive.ZIP\n├── logo.png\n└── src/\n    └── main.rs\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.icons",
+      "args": [
+        "--fromfile",
+        "--icons"
+      ],
+      "stdin": "src/main.rs\nCargo.toml\nunknown.zzz\n",
+      "expect": {
+        "stdout": ".\n├── 📦 Cargo.toml\n├── 📁 src\n│   └── 🦀 main.rs\n└── 📄 unknown.zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.icon-directory",
+      "args": [
+        "--fromfile",
+        "--icons"
+      ],
+      "stdin": "README.md/entry\n",
+      "expect": {
+        "stdout": ".\n└── 📁 README.md\n    └── 📄 entry\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "virtual.icon-dotfiles",
+      "args": [
+        "--fromfile",
+        "--icons",
+        "-a"
+      ],
+      "stdin": ".gitignore\n.gitattributes\ngitignore\n",
+      "expect": {
+        "stdout": ".\n├── 🙈 .gitattributes\n├── 🙈 .gitignore\n└── 📄 gitignore\n\n0 directories, 3 files\n"
+      }
+    },
+    {
+      "id": "virtual.unknown-metadata",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-D",
+        "-p",
+        "-t"
+      ],
+      "stdin": "z\na\n",
+      "expect": {
+        "stdout": ".\n├── a\n└── z\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "archive.precise",
+      "args": [
+        "--fromfile",
+        "-s",
+        "precise"
+      ],
+      "input": {
+        "precise": "-rw-r--r-- root/root        12 2023-11-14 22:13:20.123456789 note.txt\n"
+      },
+      "expect": {
+        "stdout": ".\n└── [12]  note.txt\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.blank-lines",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "\n-rw-r--r-- me/staff 12 2025-12-09 15:20:00 note.txt\n\n",
+      "expect": {
+        "stdout": ".\n└── [12]  note.txt\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.tar-gnu",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-F"
+      ],
+      "stdin": "drwxr-xr-x me/staff 0 2025-12-09 15:20 src/\n-rw-r--r-- me/staff 12 2025-12-09 15:20:00 src/two  words\n",
+      "expect": {
+        "stdout": ".\n└── src/\n    └── [12]  two  words\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.tar-bsd",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "-r--r--r--  0 me staff 12 Dec  9 15:20 my  name\n",
+      "expect": {
+        "stdout": ".\n└── [12]  my  name\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.tar-links",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "-rw-r--r-- me/staff 12 2025-12-09 15:20:00 a -> b\nlrwxrwxrwx me/staff 0 2025-12-09 15:20 my link -> ../target\n",
+      "expect": {
+        "stdout": ".\n├── [12]  a -> b\n└── [0]  my link\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "archive.tar-special",
+      "args": [
+        "--fromfile"
+      ],
+      "stdin": "crw-rw---- me/group 1,3 2025-12-09 15:20 node\nhrw-rw---- me/group 0 2025-12-09 15:20 alias link to other\n",
+      "expect": {
+        "stdout": ".\n├── alias\n└── node\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "archive.tar-color",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-F",
+        "-C"
+      ],
+      "stdin": "-rw-r--r-- me/staff 12 2025-12-09 15:20:00 archive.zip\ndrwxr-xr-x user/group 0 2023-01-01 12:00 src\n",
+      "expect": {
+        "stdout": ".\n├── [12]  \u001b[31marchive.zip\u001b[0m\n└── [0]  \u001b[1;34msrc\u001b[0m/\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.human-size",
+      "args": [
+        "--fromfile",
+        "-H"
+      ],
+      "stdin": "-rw-r--r-- user/group 0 2025-12-09 15:20 a\n-rw-r--r-- user/group 1023 2025-12-09 15:20 b\n-rw-r--r-- user/group 1024 2025-12-09 15:20 c\n-rw-r--r-- user/group 1536 2025-12-09 15:20 d\n-rw-r--r-- user/group 1048576 2025-12-09 15:20 e\n",
+      "expect": {
+        "stdout": ".\n├── [0 B]  a\n├── [1023 B]  b\n├── [1.0 KB]  c\n├── [1.5 KB]  d\n└── [1.0 MB]  e\n\n0 directories, 5 files\n"
+      }
+    },
+    {
+      "id": "archive.human-large",
+      "args": [
+        "--fromfile",
+        "--human-readable"
+      ],
+      "stdin": "-rw-r--r-- user/group 1125899906842624 2025-12-09 15:20 a\n-rw-r--r-- user/group 1152921504606846976 2025-12-09 15:20 b\n",
+      "expect": {
+        "stdout": ".\n├── [1.0 PB]  a\n└── [1.0 EB]  b\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "archive.size-rounding",
+      "args": [
+        "--fromfile",
+        "-H",
+        "-s"
+      ],
+      "stdin": "-rw-r--r-- user/group 1280 2025-12-09 15:20 a\n-rw-r--r-- user/group 1792 2025-12-09 15:20 b\n",
+      "expect": {
+        "stdout": ".\n├── [1.2 KB]  a\n└── [1.8 KB]  b\n\n0 directories, 2 files\n"
+      }
+    },
+    {
+      "id": "archive.zip",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "Archive:  test.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2025-07-26 19:41   src/\n      123  2025-07-26 19:41   src/main.rs\n---------                     -------\n      123                     2 files\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── [123]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.zip-verbose",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "Archive:  sample.zip\n Length Method Size Cmpr Date Time CRC-32 Name\n-------- ------ ------- ---- ---------- ----- -------- ----\n12 Defl:N 8 33% 2025-12-09 15:20 12345678  my  profiles\n-------- ------ ------- ---- ---------- ----- -------- ----\n12 8 33% 1 file\n",
+      "expect": {
+        "stdout": ".\n└── [12]  my  profiles\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.zip-headerless",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "12 2025-12-09 15:20   my  profiles\n",
+      "expect": {
+        "stdout": ".\n└── [12]  my  profiles\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.zip-verbose-headerless",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "12 Defl:N 8 33% 2025-12-09 15:20 12345678  my  profiles\n",
+      "expect": {
+        "stdout": ".\n└── [12]  my  profiles\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.7z",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "7-Zip [64] 16.02\nListing archive: test.7z\n\n   Date      Time    Attr         Size   Compressed  Name\n------------------- ----- ------------ ------------  ------------------------\n2023-01-01 12:00:00 D....            0            0  src\n2023-01-01 12:00:00 ....A          123           65  src\\main.rs\n------------------- ----- ------------ ------------  ------------------------\n                                   123           65  1 file, 1 folder\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── [123]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.7z-solid",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "2025-07-26 19:58:52 ....A           12               42 files, more\n",
+      "expect": {
+        "stdout": ".\n└── [12]  42 files, more\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.7z-compact",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "2025-12-09 15:20:00 ....A 12 8 my  name\n",
+      "expect": {
+        "stdout": ".\n└── [12]  my  name\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.rar-unix",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "RAR 5.40\nArchive test.rar\n\n Attributes      Size     Date   Time   Name\n----------- --------- -------- ------ ----\n drwxr-xr-x         0 01-01-23 12:00  src\n -rw-r--r--       123 01-01-23 12:00  src\\main.rs\n----------- --------- -------- ------ ----\n                  123                    2\n",
+      "expect": {
+        "stdout": ".\n└── src\n    └── [123]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.rar-windows",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-F"
+      ],
+      "stdin": "...D... 0 2025-07-26 19:58 empty\n..A.... 12 2025-07-26 19:58 my  name\n",
+      "expect": {
+        "stdout": ".\n├── empty/\n└── [12]  my  name\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.rar-verbose",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "Archive: sample.rar\nAttributes Size Packed Ratio Date Time Checksum Name\n---------- ---- ------ ----- ---- ---- -------- ----\n..A.... 12 8 33% 2025-07-26 19:58 ABC12345 file  name\n---------- ---- ------ ----- ---- ---- -------- ----\n12 8 33% 1 file\n",
+      "expect": {
+        "stdout": ".\n└── [12]  file  name\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.rar-verbose-headerless",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "-rw-r--r-- 12 8 33% 2025-07-26 19:58 ABC12345 file  name\n",
+      "expect": {
+        "stdout": ".\n└── [12]  file  name\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "plain.rar-heading",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\nAttributes Size Date Time Name\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── Attributes Size Date Time Name\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.rar-entry",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n..A.... 12 2025-12-09 15:20 notes\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── ..A.... 12 2025-12-09 15:20 notes\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.7z-heading",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\nDate Time Attr Size Compressed Name\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── Date Time Attr Size Compressed Name\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.7z-entry",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n2025-12-09 15:20:00 ....A 12 8 notes\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── 2025-12-09 15:20:00 ....A 12 8 notes\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.zip-heading",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\nLength Date Time Name\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── Length Date Time Name\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.zip-entry",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n12 2025-12-09 15:20   my  profiles\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── 12 2025-12-09 15:20   my  profiles\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.zip-verbose-entry",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n12 Defl:N 8 33% 2025-12-09 15:20 12345678  my  profiles\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── 12 Defl:N 8 33% 2025-12-09 15:20 12345678  my  profiles\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.tar-entry",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n-rw-r--r-- 0 me staff 12 Dec 9 15:20 notes\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── -rw-r--r-- 0 me staff 12 Dec 9 15:20 notes\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.date",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n2024 notes: meeting minutes and action items draft.txt\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── 2024 notes: meeting minutes and action items draft.txt\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.archive",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\nArchive: test.zip\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── Archive: test.zip\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.attributes",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\nD....\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── D....\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "plain.fraction",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-a"
+      ],
+      "stdin": "zzz\n12 2025-12-09 15:20:00.1 note.txt\nsrc/main.rs\n",
+      "expect": {
+        "stdout": ".\n├── 12 2025-12-09 15:20:00.1 note.txt\n├── src\n│   └── main.rs\n└── zzz\n\n1 directory, 3 files\n"
+      }
+    },
+    {
+      "id": "windows.import.missing",
+      "platforms": [
+        "windows"
+      ],
+      "args": [
+        "--fromfile",
+        "missing",
+        "-o",
+        "report"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: The system cannot find the file specified. (os error 2)\n"
+      }
+    },
+    {
+      "id": "windows.import.missing-absent",
+      "platforms": [
+        "windows"
+      ],
+      "args": [
+        "--fromfile",
+        "missing",
+        "-o",
+        "report"
+      ],
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: The system cannot find the file specified. (os error 2)\n",
+        "files": {
+          "report": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "id": "windows.list.missing",
+      "platforms": [
+        "windows"
+      ],
+      "args": [
+        "missing-dir"
+      ],
+      "expect": {
+        "exit": 1,
+        "stdout": "missing-dir\n",
+        "stderr": "Error: The system cannot find the path specified. (os error 3)\n"
+      }
+    },
+    {
+      "id": "windows.output.preserve",
+      "platforms": [
+        "windows"
+      ],
+      "args": [
+        "-o",
+        "report",
+        "missing-dir"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: The system cannot find the path specified. (os error 3)\n"
+      }
+    }
+  ]
+}

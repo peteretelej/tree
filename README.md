@@ -157,6 +157,10 @@ fn main() {
 
 ## Development
 
+### Release executable tests
+
+[SmokePod](https://github.com/peteretelej/smokepod) runs the [black-box tests](smoke/README.md) against the release executable, checking exit codes, exact output and file changes. On Linux x86-64 with Docker and Python 3.11 or newer, run `bash smoke/run.sh target/smoke-run ./target/release/tree` after a release build. Use a new results directory for each run.
+
 ### Contributing
 
 Contributions are welcome! If you have any suggestions, feature requests, or bug reports, please feel free to open an issue or submit a pull request on the [GitHub repository](https://github.com/peteretelej/tree).

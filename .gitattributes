@@ -3,6 +3,8 @@
 Cargo.toml text eol=lf
 Cargo.lock text eol=lf
 scripts/pre-push text eol=lf
+smoke/** text eol=lf
+smoke/samples/*.bin binary
 
 # Declare files that will always have CRLF line endings on checkout
 *.bat text eol=crlf

@@ -1,0 +1,87 @@
+name: SmokePod
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    name: Release CLI evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      correctness: ${{ steps.grade.outputs.correctness }}
+      regression: ${{ steps.grade.outputs.regression }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Check out approved contract and baseline
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: approved
+          persist-credentials: false
+
+      - name: Build, observe and validate
+        id: grade
+        run: |
+          set -euo pipefail
+          git -C candidate rev-parse HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git -C approved rev-parse HEAD
+            bash approved/smoke/run.sh "$RUNNER_TEMP/evidence" candidate approved
+          else
+            bash candidate/smoke/run.sh "$RUNNER_TEMP/evidence" candidate
+          fi
+
+      - name: Verify grading rules
+        run: |
+          contract=candidate
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then contract=approved; fi
+          PATH="$RUNNER_TEMP/evidence:$PATH" python3 "$contract/smoke/test_grade.py"
+
+      - name: Save reports and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-reports
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/evidence/**/*.json
+            ${{ runner.temp }}/evidence/**/*.log
+            ${{ runner.temp }}/evidence/**/status
+            ${{ runner.temp }}/evidence/**/correctness
+            ${{ runner.temp }}/evidence/**/regression
+
+  correctness:
+    name: SmokePod correctness
+    needs: observe
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every candidate case to pass
+        env:
+          OBSERVED: ${{ needs.observe.result }}
+          VERDICT: ${{ needs.observe.outputs.correctness }}
+        run: test "$OBSERVED" = success && test "$VERDICT" = pass
+
+  regression:
+    name: SmokePod regression
+    needs: observe
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject new failures, changed failures and incomplete evidence
+        env:
+          OBSERVED: ${{ needs.observe.result }}
+          VERDICT: ${{ needs.observe.outputs.regression }}
+        run: test "$OBSERVED" = success && test "$VERDICT" = pass
