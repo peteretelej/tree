@@ -30,6 +30,7 @@ jobs:
 
     steps:
       - name: Validate release
+        id: validate
         timeout-minutes: 5
         env:
           RELEASE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
@@ -49,6 +50,7 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
       - name: Download release executables
+        id: download
         timeout-minutes: 15
         run: |
           mkdir -p release-assets scan-targets
@@ -231,7 +233,9 @@ jobs:
 
       - name: Update release notes
         timeout-minutes: 10
-        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        if: >-
+          ${{ !cancelled() && steps.validate.outcome == 'success' &&
+          (steps.download.outcome == 'failure' || steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
         env:
           SCAN_COMPLETE: ${{ steps.scan.outcome == 'success' && steps.scan.outputs.errors == '0' && steps.scan.outputs.detections != '' }}
         run: |
