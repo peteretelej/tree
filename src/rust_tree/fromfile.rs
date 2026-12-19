@@ -87,8 +87,10 @@ fn collect_entries(lines: Vec<String>, parse: RowParser) -> Vec<FileEntry> {
         for (end, _) in entry.path.match_indices('/') {
             let parent = &entry.path[..end];
             if let Some(existing) = entries.get_mut(parent) {
-                existing.is_dir = true;
-                existing.size = None;
+                if !existing.is_dir {
+                    existing.is_dir = true;
+                    existing.size = None;
+                }
             } else {
                 entries.insert(
                     parent.to_owned(),
@@ -100,12 +102,12 @@ fn collect_entries(lines: Vec<String>, parse: RowParser) -> Vec<FileEntry> {
                 );
             }
         }
-        if !entries
-            .get(&entry.path)
-            .is_some_and(|existing| existing.is_dir)
-        {
-            entries.insert(entry.path.clone(), entry);
+        if let Some(existing) = entries.get(&entry.path) {
+            if existing.is_dir && (!entry.is_dir || entry.size.is_none()) {
+                continue;
+            }
         }
+        entries.insert(entry.path.clone(), entry);
     }
     entries.into_values().collect()
 }

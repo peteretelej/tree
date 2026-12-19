@@ -376,6 +376,58 @@ fn bare_parents_are_directories_in_either_order() {
 }
 
 #[test]
+fn directory_sizes_depend_on_explicit_records_in_either_order() {
+    for (parent, child, size) in [
+        (
+            "drwxr-xr-x user/group 4096 2023-01-01 12:00 src/",
+            "-rw-r--r-- user/group 12 2023-01-01 12:00 src/main.rs",
+            Some(4096),
+        ),
+        (
+            "0 2023-01-01 12:00 src/",
+            "12 2023-01-01 12:00 src/main.rs",
+            Some(0),
+        ),
+        (
+            "42 2023-01-01 12:00 src",
+            "12 2023-01-01 12:00 src/main.rs",
+            None,
+        ),
+    ] {
+        for rows in [[parent, child], [child, parent]] {
+            let entries = parse_file_listing(rows.map(String::from).to_vec());
+            let parent = entries.iter().find(|e| e.path == "src").unwrap();
+            assert!(parent.is_dir);
+            assert_eq!(parent.size, size);
+        }
+    }
+}
+
+#[test]
+fn archive_sizes_hide_only_zero_placeholders_on_nonempty_directories() {
+    use rust_tree::rust_tree::{options::TreeOptions, traversal::list_directory_as_string};
+    let listing = create_temp_file(
+        "0 2023-01-01 12:00 empty/
+0 2023-01-01 12:00 src/
+12 2023-01-01 12:00 src/main.rs
+0 2023-01-01 12:00 docs/readme
+4096 2023-01-01 12:00 docs/",
+    );
+    let options = TreeOptions {
+        from_file: true,
+        print_size: true,
+        no_indent: true,
+        no_report: true,
+        ..Default::default()
+    };
+    let output = list_directory_as_string(listing.path(), &options).unwrap();
+    assert_eq!(
+        output,
+        ".\n[4096]  docs\n[0]  readme\n[0]  empty\nsrc\n[12]  main.rs\n"
+    );
+}
+
+#[test]
 fn plain_names_do_not_select_an_archive_format() {
     let names = [
         "Attributes",
@@ -529,7 +581,7 @@ fn output_opens_only_after_input_validation() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("listing");
     std::fs::write(&out, "src/file.txt\n").unwrap();
-    for args in [vec!["--fromfile"], vec![]] {
+    for args in [vec!["--fromfile"], vec!["-f"], vec![]] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
             .args(args)
             .arg("-o")

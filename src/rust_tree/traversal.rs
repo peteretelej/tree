@@ -620,7 +620,7 @@ fn load_listing(input_path: &Path, options: &TreeOptions) -> io::Result<VirtualT
 }
 
 fn list_from_filesystem(current_path: &Path, options: &TreeOptions) -> std::io::Result<()> {
-    if options.output_file.is_some() {
+    if options.output_file.is_some() || options.full_path {
         fs::read_dir(current_path)?;
     }
     let writer = create_writer(options)?;
@@ -847,7 +847,11 @@ fn display_virtual_entries<W: Write>(
     let mut indent = Vec::new();
     for (entry, depth, last) in visible {
         indent.truncate(depth);
-        display_virtual_entry(writer, entry, options, &indent, last, icons)?;
+        let size = match entry.size {
+            Some(0) if entry.is_dir && all_children.contains_key(&entry.path) => None,
+            size => size,
+        };
+        display_virtual_entry(writer, entry, size, options, &indent, last, icons)?;
         if entry.is_dir {
             stats.0 += 1;
             indent.push(!last);
@@ -861,6 +865,7 @@ fn display_virtual_entries<W: Write>(
 fn display_virtual_entry<W: Write>(
     writer: &mut W,
     entry: &FileEntry,
+    size: Option<u64>,
     options: &TreeOptions,
     indent_state: &[bool],
     is_last: bool,
@@ -918,7 +923,7 @@ fn display_virtual_entry<W: Write>(
 
     // Add size if requested
     if options.print_size || options.human_readable {
-        if let Some(size) = entry.size {
+        if let Some(size) = size {
             let size_str = if options.human_readable {
                 bytes_to_human_readable(size)
             } else {

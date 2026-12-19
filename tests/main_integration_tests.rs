@@ -235,6 +235,24 @@ fn test_cli_full_path() {
 }
 
 #[test]
+fn full_path_validates_the_root_before_printing() {
+    let root = tempdir().unwrap();
+    let mut cmd = Command::cargo_bin("tree").unwrap();
+    cmd.current_dir(root.path())
+        .args(["-f", "--noreport", "src"]);
+
+    let missing = cmd.output().unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(missing.stderr.starts_with(b"Error: "));
+
+    fs::create_dir(root.path().join("src")).unwrap();
+    let valid = cmd.output().unwrap();
+    assert!(valid.status.success());
+    assert_eq!(valid.stdout, b"src\n");
+}
+
+#[test]
 fn test_cli_no_indent() {
     let temp_dir = tempdir().unwrap();
     fs::create_dir(temp_dir.path().join("subdir")).unwrap();
