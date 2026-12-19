@@ -1,6 +1,5 @@
 /target
-.idea/# Added by goreleaser init:
-dist/
+.idea/
 .intentionally-empty-file.o
 target/
 dist/

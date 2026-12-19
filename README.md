@@ -187,6 +187,10 @@ Consider copying the `pre-push` script to your git hooks directory:
 cp scripts/pre-push .git/hooks/pre-push
 ```
 
+The hook checks each distinct commit tip in a temporary directory and reuses build output in `target/pre-push` by default. It respects `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, and `build.target-dir` in Cargo configuration files visible from the snapshot.
+
+With Python 3 available, the hook reuses snapshot-local target directories in your checkout. For example, `target-dir = "build-cache"` puts the cache in `build-cache` at the root of your checkout. Without Python 3, Cargo uses the configured directory inside each temporary snapshot.
+
 #### VS Code Settings
 
 For VS Code users, add this to your settings.json:

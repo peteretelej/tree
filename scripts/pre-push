@@ -1,40 +1,112 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "Running pre-push checks..."
+run_checks() {
+    echo "Running pre-push checks..."
 
-# Match the CI environment.
-export CARGO_TERM_COLOR=always
-export RUSTFLAGS="-D warnings"
+    # Match the CI environment.
+    export CARGO_TERM_COLOR=always
+    export RUSTFLAGS="-D warnings"
 
-echo "→ Running cargo fmt..."
-if ! cargo fmt --check; then
-    echo ""
-    echo "❌ Code formatting issues found! To fix them, run:"
-    echo "   cargo fmt"
-    exit 1
+    echo "→ Running cargo fmt..."
+    if ! cargo fmt --check; then
+        echo ""
+        echo "❌ Code formatting issues found! To fix them, run:"
+        echo "   cargo fmt"
+        exit 1
+    fi
+
+    echo "→ Running clippy..."
+    if ! cargo clippy --locked --all-targets --all-features -- -D warnings; then
+        echo ""
+        echo "❌ Clippy failed! To fix issues automatically, run:"
+        echo "   cargo clippy --fix --all-targets --all-features --allow-dirty --allow-staged -- -D warnings"
+        exit 1
+    fi
+
+    echo "→ Running tests..."
+    if ! cargo test --all-targets --all-features --locked --verbose; then
+        echo ""
+        echo "❌ Tests failed! Fix the failing tests and try again."
+        exit 1
+    fi
+
+    echo "→ Running doctests..."
+    if ! cargo test --doc --all-features --locked --verbose; then
+        echo ""
+        echo "❌ Doctests failed! Fix the failing documentation examples and try again."
+        exit 1
+    fi
+
+    echo "✓ All pre-push checks passed!"
+}
+
+if (( $# == 0 )); then
+    run_checks
+    exit 0
 fi
 
-echo "→ Running clippy..."
-if ! cargo clippy --locked --all-targets --all-features -- -D warnings; then
-    echo ""
-    echo "❌ Clippy failed! To fix issues automatically, run:"
-    echo "   cargo clippy --fix --all-targets --all-features --allow-dirty --allow-staged -- -D warnings"
-    exit 1
-fi
+snapshot_cache() {
+    local python
+    for python in python3 python; do
+        "$python" -I -c pass >/dev/null 2>&1 || continue
+        "$python" -I -c '
+import json, sys
+from pathlib import Path
 
-echo "→ Running tests..."
-if ! cargo test --all-targets --all-features --locked --verbose; then
-    echo ""
-    echo "❌ Tests failed! Fix the failing tests and try again."
-    exit 1
-fi
+target = Path(json.load(sys.stdin.buffer)["target_directory"])
+snapshot = Path.cwd()
+if snapshot in target.parents:
+    relative = target.relative_to(snapshot)
+    cache = Path(sys.argv[1]).resolve() / relative
+    if relative.parts[0].lower() != ".git" and cache.resolve() == cache:
+        sys.stdout.buffer.write((cache.as_posix() + "/").encode())
+' "$1"
+        return
+    done
+}
 
-echo "→ Running doctests..."
-if ! cargo test --doc --all-features --locked --verbose; then
-    echo ""
-    echo "❌ Doctests failed! Fix the failing documentation examples and try again."
-    exit 1
-fi
+check_commit() (
+    local checkout=$PWD target_dir metadata default_metadata
+    snapshot=$(mktemp -d)
+    trap 'rm -rf -- "$snapshot"' EXIT
+    # Cargo checks mtimes, and a later snapshot can contain an older commit.
+    git archive "$1" | tar -xm -C "$snapshot"
+    cd "$snapshot"
+    target_dir=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-}}
+    if [[ -z $target_dir ]]; then
+        metadata=$(cargo metadata --no-deps --format-version 1 --locked)
+        default_metadata=$(CARGO_TARGET_DIR=target cargo metadata --no-deps --format-version 1 --locked)
+        if [[ $metadata == "$default_metadata" ]]; then
+            target_dir=target/pre-push
+        else
+            # Reuse snapshot-local output without overriding external Cargo paths.
+            target_dir=$(snapshot_cache "$checkout" <<<"$metadata")
+        fi
+    fi
+    if [[ -n $target_dir ]]; then
+        case "$target_dir" in
+            /*|[A-Za-z]:/*|[A-Za-z]:'\'*|'\\'*) ;;
+            *) target_dir="$checkout/$target_dir" ;;
+        esac
+        export CARGO_TARGET_DIR="$target_dir"
+    fi
+    run_checks
+)
 
-echo "✓ All pre-push checks passed!"
+checked=" "
+while read -r local_ref oid remote_ref remote_oid; do
+    [[ $oid =~ ^0+$ ]] && continue
+    commit=$(git rev-parse --verify --end-of-options "$oid^{}")
+    object_type=$(git cat-file -t "$commit")
+    case "$object_type" in
+        tree|blob) continue ;;
+        commit) ;;
+        *) echo "Unexpected object type for $local_ref: $object_type" >&2; exit 1 ;;
+    esac
+    if [[ $checked != *" $commit "* ]]; then
+        echo "Checking $local_ref ($commit)"
+        check_commit "$commit" </dev/null
+        checked+="$commit "
+    fi
+done
