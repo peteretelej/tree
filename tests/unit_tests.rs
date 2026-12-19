@@ -168,10 +168,12 @@ fn test_fromfile_tar_format_detection() {
 
     let entries = parse_file_listing(tar_lines);
 
-    // The entries may be empty if TAR detection fails, but that's ok for this test
-    // The important thing is that the function doesn't panic
-    // The function should not panic, regardless of the number of entries returned
-    let _entry_count = entries.len();
+    let file = entries
+        .iter()
+        .find(|entry| entry.path == "project/main.rs")
+        .unwrap();
+    assert_eq!(file.size, Some(1024));
+    assert!(!file.is_dir);
 }
 
 #[test]

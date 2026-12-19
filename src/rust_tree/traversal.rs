@@ -21,67 +21,61 @@ use crate::rust_tree::gitignore::{glob_text, GitignoreRules};
 use crate::rust_tree::options::TreeOptions;
 use crate::rust_tree::utils::bytes_to_human_readable;
 
-// stdlib date formatting coz chrono is a pain to cross compile
 fn format_date(time: SystemTime) -> String {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(duration) => {
-            let secs = duration.as_secs();
-            let time_parts = (
-                (secs / 86400) % 36525, // days since epoch
-                ((secs / 3600) % 24),   // hours
-                ((secs / 60) % 60),     // minutes
-                (secs % 60),            // seconds
-            );
-
-            // Start with Unix epoch (1970-01-01) and add days
-            let mut year = 1970;
-            let mut month = 1;
-            let mut day = 1;
-            let mut days_left = time_parts.0;
-
-            // Simple date calculation - consider leap years, etc.
-            while days_left > 0 {
-                let days_in_year = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                    366
-                } else {
-                    365
-                };
-                if days_left >= days_in_year {
-                    days_left -= days_in_year;
-                    year += 1;
-                } else {
-                    let days_in_month = match month {
-                        2 => {
-                            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                                29
-                            } else {
-                                28
-                            }
-                        }
-                        4 | 6 | 9 | 11 => 30,
-                        _ => 31,
-                    };
-
-                    if days_left >= days_in_month {
-                        days_left -= days_in_month;
-                        month += 1;
-                        if month > 12 {
-                            month = 1;
-                            year += 1;
-                        }
-                    } else {
-                        day += days_left as u32;
-                        days_left = 0;
-                    }
-                }
-            }
-
-            format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                year, month, day, time_parts.1, time_parts.2, time_parts.3
-            )
+    let seconds = match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => i128::from(d.as_secs()),
+        Err(e) => {
+            -i128::from(e.duration().as_secs()) - i128::from(e.duration().subsec_nanos() != 0)
         }
-        Err(_) => String::from("Unknown date"),
+    };
+    let days = seconds.div_euclid(86400);
+    let clock = seconds.rem_euclid(86400);
+    // Each Gregorian 400-year cycle has exactly 146097 days.
+    let mut year = 1970 + days.div_euclid(146097) * 400;
+    let mut day = days.rem_euclid(146097);
+    let leap = |y: i128| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    loop {
+        let length = if leap(year) { 366 } else { 365 };
+        if day < length {
+            break;
+        }
+        day -= length;
+        year += 1;
+    }
+    let feb = if leap(year) { 29 } else { 28 };
+    let mut month = 1;
+    for length in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if day < length {
+            break;
+        }
+        day -= length;
+        month += 1;
+    }
+    format!(
+        "{year:04}-{month:02}-{:02} {:02}:{:02}:{:02}",
+        day + 1,
+        clock / 3600,
+        clock / 60 % 60,
+        clock % 60
+    )
+}
+
+#[test]
+fn dates_span_epoch_and_centuries() {
+    use std::time::Duration;
+    assert_eq!(
+        format_date(UNIX_EPOCH - Duration::from_millis(1)),
+        "1969-12-31 23:59:59"
+    );
+    for (seconds, date) in [
+        (951782400, "2000-02-29"),
+        (3155760000, "2070-01-01"),
+        (4107542400, "2100-03-01"),
+    ] {
+        assert_eq!(
+            format_date(UNIX_EPOCH + Duration::from_secs(seconds)),
+            format!("{date} 00:00:00")
+        );
     }
 }
 
@@ -234,23 +228,29 @@ fn format_entry_line(
             "/"
         } else if file_type.is_symlink() {
             "@"
-        // Executable check: only on Unix, requires PermissionsExt trait
-        } else if file_type.is_file() {
+        } else {
             #[cfg(unix)]
             {
-                // Check execute bit for user, group, or others
-                if metadata.permissions().mode() & 0o111 != 0 {
+                use std::os::unix::fs::FileTypeExt;
+                if file_type.is_fifo() {
+                    "|"
+                } else if file_type.is_socket() {
+                    "="
+                } else if file_type.is_file() && metadata.permissions().mode() & 0o111 != 0 {
                     "*"
                 } else {
-                    "" // Not executable
+                    ""
                 }
             }
-            #[cfg(not(unix))] // On non-Unix, files don't get '*' from us
+            #[cfg(not(unix))]
             {
-                ""
+                use is_executable::IsExecutable;
+                if file_type.is_file() && path.is_executable() {
+                    "*"
+                } else {
+                    ""
+                }
             }
-        } else {
-            "" // Default: no indicator for other types (sockets, fifos, etc.)
         };
         line.push_str(indicator);
     }

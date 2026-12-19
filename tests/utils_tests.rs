@@ -54,13 +54,10 @@ fn test_bytes_to_human_readable_terabytes() {
 
 #[test]
 fn test_bytes_to_human_readable_very_large() {
-    // Test very large values (function only supports up to TB)
-    let pb = 1024_u64 * 1024 * 1024 * 1024 * 1024;
-    // Function max is TB, so very large values will be formatted as bytes
-    assert!(bytes_to_human_readable(pb).contains(" B"));
-
-    // Test maximum value - will be formatted as bytes
-    assert!(bytes_to_human_readable(u64::MAX).contains(" B"));
+    assert_eq!(bytes_to_human_readable(1 << 50), "1.0 PB");
+    assert_eq!(bytes_to_human_readable(1 << 60), "1.0 EB");
+    assert_eq!(bytes_to_human_readable((1 << 60) - 1), "1024.0 PB");
+    assert_eq!(bytes_to_human_readable(u64::MAX), "16.0 EB");
 }
 
 #[test]

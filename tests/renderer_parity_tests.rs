@@ -75,6 +75,12 @@ fn fixture() -> Fixture {
         }
     }
 
+    fs::File::options()
+        .write(true)
+        .open(root.join("zz.log"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
     let listing_path = tmp.path().join("listing.txt");
     fs::write(&listing_path, listing).unwrap();
 
@@ -106,6 +112,18 @@ fn apply(options: &mut TreeOptions, flag: &str) {
         "-L 2" => options.level = Some(2),
         "-d" => options.dir_only = true,
         "-f" => options.full_path = true,
+        "-D" => options.print_mod_date = true,
+        "-t" => options.sort_by_time = true,
+        "-p" => options.print_permissions = true,
+        "-H" => options.human_readable = true,
+        "-C --no-color" => {
+            options.color = true;
+            options.no_color = true;
+        }
+        "-P adir" | "--matchdirs -P adir" => {
+            options.pattern_glob = vec![Pattern::new("adir").unwrap()];
+            options.match_dirs = flag.starts_with("--matchdirs");
+        }
         "-s" => options.print_size = true,
         "-C" => options.color = true,
         "--icons" => options.icons = true,
@@ -180,8 +198,15 @@ enum Effect {
 #[case("--filelimit 3", Effect::Both)]
 #[case("-P *.rs", Effect::Both)]
 #[case("-I *.log", Effect::Both)]
+#[case("-D", Effect::FilesystemOnly("no timestamps"))]
+#[case("-t", Effect::FilesystemOnly("no timestamps"))]
+#[case("-p", Effect::FilesystemOnly("no permissions"))]
+#[case("-H", Effect::FilesystemOnly("no sizes"))]
 #[case("-s", Effect::FilesystemOnly("a plain path listing carries no sizes"))]
 fn flag_changes_output(#[case] flag: &str, #[case] effect: Effect) {
+    if flag == "-p" && !cfg!(unix) {
+        return;
+    }
     let fx = fixture();
 
     for mode in [Mode::Filesystem, Mode::FromFile] {
@@ -239,6 +264,8 @@ enum Parity {
 #[case("-P *.rs", Parity::Same)]
 #[case("-I *.log", Parity::Same)]
 #[case("--prune -P *.rs", Parity::Same)]
+#[case("-C --no-color", Parity::Same)]
+#[case("--matchdirs -P adir", Parity::Same)]
 #[case("-A", Parity::Same)]
 #[case(
     "-s",
@@ -272,5 +299,15 @@ fn renderers_agree(#[case] flag: &str, #[case] expected: Parity) {
              agree. If this was fixed deliberately, change the row to \
              Parity::Same. Recorded reason: {why}"
         ),
+    }
+}
+
+#[test]
+fn flags_modify_their_companion_option() {
+    let fx = fixture();
+    for mode in [Mode::Filesystem, Mode::FromFile] {
+        assert_eq!(render(&fx, mode, "-C --no-color"), render(&fx, mode, ""));
+        assert!(!render(&fx, mode, "-P adir").contains("x.rs"));
+        assert!(render(&fx, mode, "--matchdirs -P adir").contains("x.rs"));
     }
 }

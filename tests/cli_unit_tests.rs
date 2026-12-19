@@ -1,39 +1,35 @@
+use clap::Parser;
 use glob::Pattern;
 use rstest::rstest;
 use rust_tree::rust_tree::cli::run_with_args;
+use rust_tree::rust_tree::cli::{cli_to_options, Cli};
 use rust_tree::rust_tree::options::TreeOptions;
 use std::fs;
 use tempfile::TempDir;
 
 fn create_test_options() -> TreeOptions {
-    TreeOptions {
-        all_files: false,
-        level: Some(2),
-        full_path: true,
-        dir_only: false,
-        no_indent: false,
-        print_size: true,
-        human_readable: false,
-        pattern_glob: vec![Pattern::new("*.rs").unwrap()],
-        exclude_patterns: vec![Pattern::new("target").unwrap()],
-        color: false,
-        no_color: true,
-        ascii: true,
-        sort_by_time: false,
-        reverse: true,
-        print_mod_date: false,
-        output_file: Some("output.txt".to_string()),
-        file_limit: Some(100),
-        dirs_first: true,
-        classify: false,
-        no_report: true,
-        print_permissions: false,
-        from_file: false,
-        icons: false,
-        prune: false,
-        match_dirs: false,
-        gitignore: false,
-    }
+    let cli = Cli::try_parse_from([
+        "tree",
+        "-L",
+        "2",
+        "-f",
+        "-s",
+        "-P",
+        "*.rs",
+        "-I",
+        "target",
+        "-n",
+        "-A",
+        "-r",
+        "-o",
+        "output.txt",
+        "--filelimit",
+        "100",
+        "--dirsfirst",
+        "--noreport",
+    ])
+    .unwrap();
+    cli_to_options(&cli).unwrap()
 }
 
 #[test]
@@ -67,34 +63,7 @@ fn test_tree_options_construction() {
 
 #[test]
 fn test_tree_options_defaults() {
-    let options = TreeOptions {
-        all_files: false,
-        level: None,
-        full_path: false,
-        dir_only: false,
-        no_indent: false,
-        print_size: false,
-        human_readable: false,
-        pattern_glob: vec![],
-        exclude_patterns: vec![],
-        color: false,
-        no_color: false,
-        ascii: false,
-        sort_by_time: false,
-        reverse: false,
-        print_mod_date: false,
-        output_file: None,
-        file_limit: None,
-        dirs_first: false,
-        classify: false,
-        no_report: false,
-        print_permissions: false,
-        from_file: false,
-        icons: false,
-        prune: false,
-        match_dirs: false,
-        gitignore: false,
-    };
+    let options = cli_to_options(&Cli::try_parse_from(["tree"]).unwrap()).unwrap();
 
     // Test default values
     assert!(!options.all_files);
@@ -133,117 +102,19 @@ fn test_invalid_patterns() {
 
 #[test]
 fn test_conflicting_options() {
-    // Test combinations that might conflict
-    let mut options = create_test_options();
-
-    // Color and no-color both set
-    options.color = true;
-    options.no_color = true;
-    // In real CLI, no_color should override color
-
-    // Size and human-readable
-    options.print_size = true;
-    options.human_readable = true;
-    // Both can be set simultaneously
-
-    // Dir only with patterns
-    options.dir_only = true;
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
-    // Should work together
+    let cli = Cli::try_parse_from(["tree", "-C", "-n", "-s", "-H", "-d", "-P", "*.rs"]).unwrap();
+    let opts = cli_to_options(&cli).unwrap();
+    assert!(opts.color && opts.no_color && opts.print_size && opts.human_readable && opts.dir_only);
+    assert!(opts.pattern_glob[0].matches("lib.rs"));
 }
 
 #[test]
-fn test_level_option_values() {
-    let mut options = create_test_options();
-
-    // Test various level values
-    options.level = Some(0);
-    assert_eq!(options.level, Some(0));
-
-    options.level = Some(1);
-    assert_eq!(options.level, Some(1));
-
-    options.level = Some(10);
-    assert_eq!(options.level, Some(10));
-
-    options.level = None;
-    assert_eq!(options.level, None);
-}
-
-#[test]
-fn test_file_limit_values() {
-    let mut options = create_test_options();
-
-    // Test various file limit values
-    options.file_limit = Some(0);
-    assert_eq!(options.file_limit, Some(0));
-
-    options.file_limit = Some(1);
-    assert_eq!(options.file_limit, Some(1));
-
-    options.file_limit = Some(1000);
-    assert_eq!(options.file_limit, Some(1000));
-
-    options.file_limit = None;
-    assert_eq!(options.file_limit, None);
-}
-
-#[test]
-fn test_output_file_option() {
-    let mut options = create_test_options();
-
-    // Test various output file values
-    options.output_file = Some("test.txt".to_string());
-    assert_eq!(options.output_file, Some("test.txt".to_string()));
-
-    options.output_file = Some("/tmp/output.log".to_string());
-    assert_eq!(options.output_file, Some("/tmp/output.log".to_string()));
-
-    options.output_file = None;
-    assert_eq!(options.output_file, None);
-}
-
-#[test]
-fn test_boolean_option_combinations() {
-    let mut options = create_test_options();
-
-    // Test all boolean flags can be set independently
-    options.all_files = true;
-    options.full_path = true;
-    options.dir_only = true;
-    options.no_indent = true;
-    options.print_size = true;
-    options.human_readable = true;
-    options.color = true;
-    options.no_color = false; // Should not conflict when color is true
-    options.ascii = true;
-    options.sort_by_time = true;
-    options.reverse = true;
-    options.print_mod_date = true;
-    options.dirs_first = true;
-    options.classify = true;
-    options.no_report = true;
-    options.print_permissions = true;
-    options.from_file = true;
-
-    // All should be set as expected
-    assert!(options.all_files);
-    assert!(options.full_path);
-    assert!(options.dir_only);
-    assert!(options.no_indent);
-    assert!(options.print_size);
-    assert!(options.human_readable);
-    assert!(options.color);
-    assert!(!options.no_color);
-    assert!(options.ascii);
-    assert!(options.sort_by_time);
-    assert!(options.reverse);
-    assert!(options.print_mod_date);
-    assert!(options.dirs_first);
-    assert!(options.classify);
-    assert!(options.no_report);
-    assert!(options.print_permissions);
-    assert!(options.from_file);
+fn invalid_patterns_name_the_flag() {
+    for flag in ["-P", "-I"] {
+        let cli = Cli::try_parse_from(["tree", flag, "["]).unwrap();
+        let error = cli_to_options(&cli).err().unwrap();
+        assert!(error.contains(flag) && error.contains('['));
+    }
 }
 
 fn make_test_dir() -> TempDir {

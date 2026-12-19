@@ -166,9 +166,15 @@ fn test_list_directory_sort_by_time() {
     let mut options = create_default_options();
     options.sort_by_time = true;
 
-    // Test that time-based sorting works without error
-    let result = list_directory(temp_dir.path(), &options);
-    assert!(result.is_ok());
+    let old = temp_dir.path().join("README.md");
+    fs::File::options()
+        .write(true)
+        .open(old)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let output = list_directory_as_string(temp_dir.path(), &options).unwrap();
+    assert!(output.find("README.md").unwrap() < output.find("Cargo.toml").unwrap());
 }
 
 #[test]
@@ -290,11 +296,14 @@ fn test_icons_follow_symlink_to_directory() {
 fn test_list_directory_with_file_limit() {
     let temp_dir = create_test_directory();
     let mut options = create_default_options();
-    options.file_limit = Some(3);
-
-    // Test that file limiting works without error
-    let result = list_directory(temp_dir.path(), &options);
-    assert!(result.is_ok());
+    options.file_limit = Some(1);
+    let output = list_directory_as_string(temp_dir.path(), &options).unwrap();
+    assert!(output.contains("test.rs"));
+    assert!(!output.contains("main.rs"));
+    options.file_limit = Some(2);
+    assert!(list_directory_as_string(temp_dir.path(), &options)
+        .unwrap()
+        .contains("main.rs"));
 }
 
 #[test]
@@ -327,13 +336,9 @@ fn test_traverse_directory_with_output_file() {
 #[test]
 fn test_list_directory_nonexistent_path() {
     let options = create_default_options();
-    let nonexistent_path = "/this/path/should/not/exist";
-
-    // Test that nonexistent path is handled gracefully
-    // Note: The function may print an error but still return Ok()
-    let result = list_directory(nonexistent_path, &options);
-    // Accept either error or success (function handles error internally)
-    let _ = result;
+    let temp = tempdir().unwrap();
+    let err = list_directory(temp.path().join("missing"), &options).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
 }
 
 #[test]

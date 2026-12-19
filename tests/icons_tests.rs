@@ -68,3 +68,15 @@ fn test_missing_dir_and_file_keys() {
         "file fallback should return non-empty icon"
     );
 }
+
+#[test]
+fn dotted_names_and_directory_precedence() {
+    let icons = IconManager::new();
+    for name in [".gitignore", ".gitattributes"] {
+        assert_eq!(icons.get_icon_for_path(Path::new(name)), "🙈");
+    }
+    let temp = tempdir().unwrap();
+    let dir = temp.path().join("Cargo.toml");
+    std::fs::create_dir(&dir).unwrap();
+    assert_eq!(icons.get_icon_for_path(&dir), "📁");
+}

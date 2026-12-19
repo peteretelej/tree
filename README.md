@@ -22,8 +22,9 @@ Website: [https://peteretelej.github.io/tree/](https://peteretelej.github.io/tre
 - [x] Display hidden files (`-a` or `--all`)
 - [x] Include specific files matching patterns (`-P` or `--pattern`)
 - [x] Display the size of each file (`-s` or `--size`)
-- [x] Display the total size of each directory (`-H` or `--human-readable`)
-- [x] Colorize output (`-C` or `--color`)
+- [x] Display file sizes in human-readable units (`-H` or `--human-readable`)
+- [x] Colorize output with built-in colors (`-C` or `--color`)
+- [x] Exclude files matched by `.gitignore` and `.ignore` (`--gitignore`)
 - [x] Turn Colorization off (`-n` or `--no-color`)
 - [x] Use ASCII characters for tree display (`-A` or `--ascii`)
 - [x] List directories only (`-d` or `--directories`)
@@ -32,7 +33,8 @@ Website: [https://peteretelej.github.io/tree/](https://peteretelej.github.io/tre
 - [x] Apply -P pattern to directory names (`--matchdirs`)
 - [x] Send output to filename with `-o` flag
 - [x] Do not descend directories that contain more than # entries with `--filelimit` flag
-- [x] List directories first before files with `dirsfirst` flag
+- [x] List directories before files (`--dirsfirst`)
+- [x] Show file and directory icons based on type and extension (`--icons`)
 - [x] Sort output by last modification time (`-t`)
 - [x] Reverse sort order (`-r`)
 - [x] Print last modification date (`-D`)
@@ -126,7 +128,7 @@ For example:
 ### Using as Rust Crate
 
 ```rust
-use rust_tree::tree::{list_directory, options::TreeOptions};
+use rust_tree::{list_directory, TreeOptions};
 
 fn main() {
     let path = ".";
@@ -144,11 +146,11 @@ The library now also provides `list_directory_as_string` function that returns t
 Using the `bytes_to_human_readable` function to print human readable file sizes
 
 ```rust
-use rust_tree::utils::bytes_to_human_readable;
+use rust_tree::bytes_to_human_readable;
 use std::fs;
 
 fn main() {
-    let metadata = fs::metadata("my_file.txt").unwrap();
+    let metadata = fs::metadata("Cargo.toml").unwrap();
     let size = metadata.len();
     let size_str = bytes_to_human_readable(size);
     println!("File size: {}", size_str);
