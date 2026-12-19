@@ -1632,3 +1632,193 @@ fn test_classify_executable() {
         "Non-executable file should not have * indicator"
     );
 }
+
+#[test]
+fn deep_pruning_keeps_only_the_final_matching_branch() {
+    let root = tempdir().unwrap();
+    let dir = root.path().join("d/".repeat(25));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("keep.rs"), "").unwrap();
+    fs::create_dir(root.path().join("z")).unwrap();
+    let mut listing = NamedTempFile::new().unwrap();
+    writeln!(listing, "{}keep.rs\nz/drop.log", "d/".repeat(25)).unwrap();
+    let mut options = create_default_options();
+    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.prune = true;
+    options.file_limit = Some(u64::MAX);
+    let live = list_directory_as_string(root.path(), &options).unwrap();
+    assert!(live.contains("keep.rs"));
+    assert!(live.contains("25 directories, 1 file"));
+    assert!(!live.contains("├"));
+    options.from_file = true;
+    let virtual_output = list_directory_as_string(listing.path(), &options).unwrap();
+    assert_eq!(
+        live.split_once('\n').unwrap().1,
+        virtual_output.split_once('\n').unwrap().1
+    );
+    options.level = Some(0);
+    assert!(!list_directory_as_string(listing.path(), &options)
+        .unwrap()
+        .contains("keep.rs"));
+    options.from_file = false;
+    options.prune = false;
+    assert!(list_directory_as_string(root.path(), &options)
+        .unwrap()
+        .contains("0 directories, 0 files"));
+
+    options.level = None;
+    let unpruned = list_directory_as_string(root.path(), &options).unwrap();
+    assert!(unpruned.contains("└── z"));
+    assert!(unpruned.contains("keep.rs"));
+    assert!(unpruned.contains("26 directories, 1 file"));
+}
+
+#[test]
+fn prune_respects_ignore_only_filter() {
+    let root = tempdir().unwrap();
+    fs::create_dir(root.path().join("empty")).unwrap();
+    fs::write(root.path().join("empty/drop.log"), "").unwrap();
+    fs::write(root.path().join(".gitignore"), "*.log").unwrap();
+    let mut options = create_default_options();
+    options.prune = true;
+    options.gitignore = true;
+    let output = list_directory_as_string(root.path(), &options).unwrap();
+    assert!(!output.contains("empty"));
+    assert!(output.contains("0 directories, 0 files"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_directory_is_a_filter_leaf_but_counts_as_directory() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    fs::create_dir(path.join("real")).unwrap();
+    fs::write(path.join("real/keep.rs"), "").unwrap();
+    std::os::unix::fs::symlink("real", path.join("link")).unwrap();
+    let mut options = create_default_options();
+    options.dir_only = true;
+    let output = list_directory_as_string(path, &options).unwrap();
+    assert!(output.contains("link"));
+    assert!(output.contains("2 directories"));
+    options.dir_only = false;
+    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.prune = true;
+    let output = list_directory_as_string(path, &options).unwrap();
+    assert!(!output.contains("link"));
+    assert!(output.contains("1 directory, 1 file"));
+}
+
+#[test]
+fn filter_unicode_filenames() {
+    let root = tempdir().unwrap();
+    for name in [".π.rs", "π.rs", "π.log"] {
+        fs::write(root.path().join(name), "").unwrap();
+    }
+    assert_filtered_filenames(root.path(), "π.rs");
+}
+
+// APFS requires valid UTF-8 when creating files.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn filter_non_utf8_filenames() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempdir().unwrap();
+    for bytes in [b".\xff.rs".as_slice(), b"\xff.rs", b"\xff.log"] {
+        fs::write(root.path().join(std::ffi::OsStr::from_bytes(bytes)), "").unwrap();
+    }
+    assert_filtered_filenames(root.path(), "�.rs");
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn raw_filename_globs_distinguish_literal_replacement_characters() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempdir().unwrap();
+    let sub = root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join(std::ffi::OsStr::from_bytes(b"\xff.log")), "raw").unwrap();
+    fs::write(sub.join("�.log"), "literal").unwrap();
+    fs::write(root.path().join(".gitignore"), "*.log\n").unwrap();
+
+    let mut options = create_default_options();
+    options.gitignore = true;
+    options.print_size = true;
+    options.pattern_glob = vec![Pattern::new("*.log").unwrap()];
+    let list = |options: &TreeOptions| list_directory_as_string(root.path(), options).unwrap();
+    assert!(!list(&options).contains(".log"));
+
+    fs::write(sub.join(".gitignore"), "!/�.log\n").unwrap();
+    let output = list(&options);
+    assert!(output.contains("7B]"));
+    assert!(!output.contains("3B]"));
+
+    fs::write(sub.join(".gitignore"), "!/?.log\n/�.log\n").unwrap();
+    let output = list(&options);
+    assert!(output.contains("3B]"));
+    assert!(!output.contains("7B]"));
+    options.exclude_patterns = vec![Pattern::new("�.log").unwrap()];
+    assert!(list(&options).contains("3B]"));
+    options.pattern_glob = vec![Pattern::new("�.log").unwrap()];
+    assert!(!list(&options).contains(".log"));
+}
+
+fn assert_filtered_filenames(root: &std::path::Path, visible: &str) {
+    let hidden = format!(".{visible}");
+    let mut options = create_default_options();
+    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    let output = list_directory_as_string(root, &options).unwrap();
+    assert!(output.contains(visible));
+    assert!(!output.contains(&hidden));
+    assert!(output.contains("1 file"));
+    options.all_files = true;
+    let output = list_directory_as_string(root, &options).unwrap();
+    assert!(output.contains(&hidden));
+    assert!(output.contains("2 files"));
+}
+
+#[cfg(windows)]
+#[test]
+fn hidden_attribute_requires_all_files() {
+    let root = tempdir().unwrap();
+    let file = root.path().join("hidden.txt");
+    fs::write(&file, "").unwrap();
+    assert!(std::process::Command::new("attrib")
+        .arg("+h")
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success());
+    let mut options = create_default_options();
+    assert!(!list_directory_as_string(root.path(), &options)
+        .unwrap()
+        .contains("hidden.txt"));
+    options.all_files = true;
+    assert!(list_directory_as_string(root.path(), &options)
+        .unwrap()
+        .contains("hidden.txt"));
+}
+
+#[test]
+fn file_limit_counts_ignore_files_before_nested_filtering() {
+    let dir = tempdir().unwrap();
+    let child = dir.path().join("nested");
+    fs::create_dir(&child).unwrap();
+    fs::write(child.join(".ignore"), "drop.rs\n").unwrap();
+    fs::write(child.join("drop.rs"), "").unwrap();
+    fs::write(child.join("keep.rs"), "").unwrap();
+    for prune in [false, true] {
+        let mut options = create_default_options();
+        options.gitignore = true;
+        options.prune = prune;
+        options.file_limit = Some(2);
+        let skipped = list_directory_as_string(dir.path(), &options).unwrap();
+        assert!(!skipped.contains("keep.rs"));
+        assert!(!skipped.contains("drop.rs"));
+        assert_eq!(skipped.contains("nested"), !prune);
+
+        options.file_limit = Some(3);
+        let shown = list_directory_as_string(dir.path(), &options).unwrap();
+        assert!(shown.contains("keep.rs"));
+        assert!(!shown.contains("drop.rs"));
+    }
+}

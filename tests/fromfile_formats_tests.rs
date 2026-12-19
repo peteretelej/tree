@@ -22,17 +22,10 @@ fn test_tar_format_detection_and_parsing() {
     let lines: Vec<String> = tar_content.lines().map(|s| s.to_string()).collect();
     let entries = parse_file_listing(lines);
 
-    // Should detect format and parse correctly
-    if entries.is_empty() {
-        // If tar parsing fails, at least verify simple parsing works
-        let simple_lines = vec!["src/main.rs".to_string()];
-        let simple_entries = parse_file_listing(simple_lines);
-        assert!(!simple_entries.is_empty());
-    } else {
-        // Check for expected entries
-        let has_main_file = entries.iter().any(|e| e.path == "src/main.rs");
-        assert!(has_main_file);
-    }
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .any(|e| e.path == "src/main.rs" && e.size == Some(123)));
 }
 
 #[test]
@@ -59,27 +52,17 @@ tests/test.rs"#;
 
 #[test]
 fn test_zip_format_detection_and_parsing() {
-    // Test basic zip detection with Archive header
-    let zip_content = r#"Archive:  test.zip
-src/main.rs
-README.md"#;
-
-    let lines: Vec<String> = zip_content.lines().map(|s| s.to_string()).collect();
-    let entries = parse_file_listing(lines);
-
-    // Should parse at least some entries
-    if entries.is_empty() {
-        // Fallback test with simple format
-        let simple_lines = vec!["src/main.rs".to_string(), "README.md".to_string()];
-        let simple_entries = parse_file_listing(simple_lines);
-        assert!(!simple_entries.is_empty());
-    } else {
-        // Check for expected entries
-        let has_entries = entries
-            .iter()
-            .any(|e| e.path.contains("main.rs") || e.path.contains("README"));
-        assert!(has_entries);
-    }
+    let listing = "Archive:  test.zip
+ Length    Date    Time    Name
+---------  ---------- -----   ----
+       14  2025-12-09 15:20   src/main.rs
+---------                     -------
+       14                     1 file";
+    let entries = parse_file_listing(listing.lines().map(String::from).collect());
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .any(|e| e.path == "src/main.rs" && e.size == Some(14)));
 }
 
 #[test]
@@ -210,8 +193,7 @@ fn test_empty_input_handling() {
     // Test whitespace-only input - these are parsed as simple paths in current implementation
     let whitespace_lines = vec!["   ".to_string(), "\t".to_string(), "".to_string()];
     let entries = parse_file_listing(whitespace_lines);
-    // Current implementation parses whitespace as paths, so we accept any count
-    assert!(entries.len() < 10); // Reasonable upper bound
+    assert_eq!(entries.len(), 2);
 }
 
 #[test]
@@ -224,8 +206,10 @@ fn test_malformed_input_handling() {
     ];
 
     let entries = parse_file_listing(malformed_tar);
-    // Should handle gracefully - may parse some as simple paths or none at all
-    assert!(entries.len() <= 10); // reasonable upper bound
+    assert_eq!(entries.len(), 4);
+    assert!(entries
+        .iter()
+        .any(|entry| entry.path == "drwxr-xr-x user/group"));
 }
 
 #[test]
@@ -238,8 +222,10 @@ fn test_mixed_format_detection() {
     ];
 
     let entries = parse_file_listing(mixed_content);
-    // Should detect ZIP format due to Archive: header
-    assert!(!entries.is_empty());
+    assert!(entries
+        .iter()
+        .any(|entry| entry.path == "Archive: test.zip"));
+    assert!(entries.iter().any(|entry| entry.path == "src/main.rs"));
 }
 
 #[test]
@@ -378,4 +364,241 @@ fn test_windows_path_with_multiple_space_segments() {
     let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     assert!(paths.iter().any(|p| p.contains("dir dir dir")));
     assert!(paths.iter().any(|p| p.contains("directory directory")));
+}
+
+#[test]
+fn bare_parents_are_directories_in_either_order() {
+    for input in [[".", "./src", "./src/leaf"], ["./src/leaf", "./src", "."]] {
+        let entries = parse_file_listing(input.map(String::from).to_vec());
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().any(|e| e.path == "src" && e.is_dir));
+    }
+}
+
+#[test]
+fn directory_sizes_depend_on_explicit_records_in_either_order() {
+    for (parent, child, size) in [
+        (
+            "drwxr-xr-x user/group 4096 2023-01-01 12:00 src/",
+            "-rw-r--r-- user/group 12 2023-01-01 12:00 src/main.rs",
+            Some(4096),
+        ),
+        (
+            "0 2023-01-01 12:00 src/",
+            "12 2023-01-01 12:00 src/main.rs",
+            Some(0),
+        ),
+        (
+            "42 2023-01-01 12:00 src",
+            "12 2023-01-01 12:00 src/main.rs",
+            None,
+        ),
+    ] {
+        for rows in [[parent, child], [child, parent]] {
+            let entries = parse_file_listing(rows.map(String::from).to_vec());
+            let parent = entries.iter().find(|e| e.path == "src").unwrap();
+            assert!(parent.is_dir);
+            assert_eq!(parent.size, size);
+        }
+    }
+}
+
+#[test]
+fn archive_sizes_hide_only_zero_placeholders_on_nonempty_directories() {
+    use rust_tree::rust_tree::{options::TreeOptions, traversal::list_directory_as_string};
+    let listing = create_temp_file(
+        "0 2023-01-01 12:00 empty/
+0 2023-01-01 12:00 src/
+12 2023-01-01 12:00 src/main.rs
+0 2023-01-01 12:00 docs/readme
+4096 2023-01-01 12:00 docs/",
+    );
+    let options = TreeOptions {
+        from_file: true,
+        print_size: true,
+        no_indent: true,
+        no_report: true,
+        ..Default::default()
+    };
+    let output = list_directory_as_string(listing.path(), &options).unwrap();
+    assert_eq!(
+        output,
+        ".\n[4096]  docs\n[0]  readme\n[0]  empty\nsrc\n[12]  main.rs\n"
+    );
+}
+
+#[test]
+fn plain_names_do_not_select_an_archive_format() {
+    let names = [
+        "Attributes",
+        "D....",
+        "....A",
+        "2024 notes: meeting minutes and action items draft.txt",
+        "中:note",
+        "📁:item",
+        "a:b.txt",
+    ];
+    let entries = parse_file_listing(names.map(String::from).to_vec());
+    for name in names {
+        assert!(entries.iter().any(|e| e.path == name), "{name}");
+    }
+}
+
+#[test]
+fn isolated_archive_columns_and_rows_are_plain_filenames() {
+    for name in [
+        "Length Date Time Name",
+        "12 2025-12-09 15:20 notes",
+        "12 Defl:N 8 33% 2025-12-09 15:20 12345678 notes",
+        "Date Time Attr Size Compressed Name",
+        "2025-12-09 15:20:00 ....A 12 8 notes",
+        "Attributes Size Date Time Name",
+        "..A.... 12 2025-12-09 15:20 notes",
+        "-rw-r--r-- 0 me staff 12 Dec 9 15:20 notes",
+    ] {
+        let names = ["README.md", name, "src/main.rs"];
+        let entries = parse_file_listing(names.map(String::from).to_vec());
+        assert_eq!(entries.len(), 4, "{name}");
+        assert!(entries
+            .iter()
+            .any(|entry| entry.path == "src" && entry.is_dir));
+        for file in names {
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.path == file && !entry.is_dir),
+                "{file}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verbose_zip_headers_and_footer_are_not_filenames() {
+    let listing = "Archive:  sample.zip
+ Length Method Size Cmpr Date Time CRC-32 Name
+-------- ------ ------- ---- ---------- ----- -------- ----
+12 Defl:N 8 33% 2025-12-09 15:20 12345678  two words
+-------- ------ ------- ---- ---------- ----- -------- ----
+12 8 33% 1 file";
+    let entries = parse_file_listing(listing.lines().map(String::from).collect());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "two words");
+    assert_eq!(entries[0].size, Some(12));
+}
+
+#[test]
+fn strip_only_initial_bom_and_collapse_separators() {
+    let file = create_temp_file("\u{feff} lead \r\n//server//share///leaf\r\n\u{feff}next\n");
+    let lines = read_file_listing(file.path()).unwrap();
+    assert_eq!(lines[0], " lead ");
+    assert_eq!(lines[2], "\u{feff}next");
+    let entries = parse_file_listing(lines);
+    assert_eq!(entries.len(), 5);
+    assert!(entries.iter().any(|e| e.path == "server/share/leaf"));
+}
+
+#[test]
+fn archive_names_retain_spaces_and_summary_words() {
+    for (input, path) in [
+        (
+            "12 Defl:N 8 33% 2025-12-09 15:20 12345678  my  profiles",
+            "my  profiles",
+        ),
+        ("12 2025-12-09 15:20   my  profiles", "my  profiles"),
+        (
+            "2025-07-26 19:58:52 ....A           12               42 files, more",
+            "42 files, more",
+        ),
+        ("..A.... 12 2025-07-26 19:58 my  name", "my  name"),
+        (
+            "-r--r--r--  0 me staff 12 Dec  9 15:20 my  name",
+            "my  name",
+        ),
+        (
+            "-r--r--r-- me/staff 12 2025-12-09 15:20 my  name",
+            "my  name",
+        ),
+    ] {
+        let entries = parse_file_listing(vec![input.to_owned()]);
+        assert_eq!(entries.len(), 1, "{input}");
+        assert_eq!(entries[0].path, path, "{input}");
+        assert_eq!(entries[0].size, Some(12), "{input}");
+    }
+}
+
+#[test]
+fn headerless_archive_detection_skips_empty_lines_only() {
+    let row = "-rw-r--r-- me/staff 12 2025-12-09 15:20:00 note.txt";
+    let entries = parse_file_listing(vec![String::new(), row.into(), String::new()]);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "note.txt");
+    assert_eq!(entries[0].size, Some(12));
+
+    let plain = parse_file_listing(vec![row.into(), "   ".into()]);
+    assert!(plain.iter().any(|e| e.path == "   "));
+    assert!(plain.iter().all(|e| e.size.is_none()));
+}
+
+#[test]
+fn fractional_seconds_are_specific_to_gnu_tar() {
+    use rust_tree::rust_tree::fromfile::{parse_tar_verbose_line, parse_zip_simple_line};
+    let row = |time: &str| format!("-rw-r--r-- me/staff 12 2025-12-09 {time} two  words");
+    for time in ["15:20", "15:20:00", "15:20:00.1", "15:20:00.123456789"] {
+        let entries = parse_file_listing(vec![row(time)]);
+        assert_eq!(entries.len(), 1, "{time}");
+        assert_eq!(entries[0].path, "two  words");
+        assert_eq!(entries[0].size, Some(12));
+    }
+    for time in ["15:20.1", "15:20:00.", "15:20:00.a", "15:20:00.1.2"] {
+        assert!(parse_tar_verbose_line(&row(time)).is_none(), "{time}");
+    }
+    assert!(parse_zip_simple_line("12 2025-12-09 15:20:00.1 note.txt").is_none());
+}
+
+#[test]
+fn special_entries_and_plain_tar_names() {
+    use rust_tree::rust_tree::fromfile::{parse_rar_line, parse_tar_line};
+    for name in ["docs/readme", "lib/mod.rs", "-a"] {
+        assert_eq!(parse_tar_line(name).unwrap().path, name);
+    }
+    for line in [
+        "crw-rw---- me/group 1,3 2025-12-09 15:20 node",
+        "hrw-rw---- me/group 0 2025-12-09 15:20 node link to other",
+    ] {
+        assert_eq!(parse_tar_line(line).unwrap().path, "node");
+    }
+    assert!(
+        parse_rar_line("...D... 0 2025-12-09 15:20 dir")
+            .unwrap()
+            .is_dir
+    );
+    assert!(parse_rar_line("...A... 0 2025-12-09 15:20 invalid").is_none());
+}
+
+#[test]
+fn output_opens_only_after_input_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("listing");
+    std::fs::write(&out, "src/file.txt\n").unwrap();
+    for args in [vec!["--fromfile"], vec!["-f"], vec![]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
+            .args(args)
+            .arg("-o")
+            .arg(&out)
+            .arg(dir.path().join("missing"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "src/file.txt\n");
+    }
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
+        .args(["--fromfile", "-o"])
+        .arg(&out)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let rendered = std::fs::read_to_string(out).unwrap();
+    assert!(rendered.contains("file.txt") && rendered.contains("1 directory"));
 }

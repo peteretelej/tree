@@ -38,6 +38,7 @@ pub struct Cli {
     #[arg(
         short = 'L',
         long = "level",
+        value_parser = clap::value_parser!(u32).range(1..),
         help = "Descend only level directories deep."
     )]
     pub level: Option<u32>,
@@ -182,26 +183,39 @@ pub struct Cli {
     pub gitignore: bool,
 }
 
+fn parse_patterns(values: &[String]) -> Result<Vec<Pattern>, String> {
+    let mut patterns = Vec::new();
+    for value in values {
+        if value.is_empty() {
+            patterns.push(parse_glob_pattern("")?);
+            continue;
+        }
+        let mut start = 0;
+        let mut chars = value.char_indices().peekable();
+        while let Some((index, ch)) = chars.next() {
+            if ch == '[' {
+                // A leading ] is literal, including after the optional negation.
+                chars.next_if(|&(_, c)| c == '!');
+                chars.next_if(|&(_, c)| c == ']');
+                chars.find(|&(_, c)| c == ']');
+            } else if ch == '|' {
+                if start < index {
+                    patterns.push(parse_glob_pattern(&value[start..index])?);
+                }
+                start = index + 1;
+            }
+        }
+        if start < value.len() {
+            patterns.push(parse_glob_pattern(&value[start..])?);
+        }
+    }
+    Ok(patterns)
+}
+
 /// Convert CLI arguments to TreeOptions
 pub fn cli_to_options(cli: &Cli) -> Result<TreeOptions, String> {
-    // split each `-P` / -I` argument on '|' and parse each fragment individually.
-    let pattern_glob: Vec<Pattern> = cli
-        .pattern
-        .iter()
-        .flat_map(|s| s.split('|'))
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(parse_glob_pattern)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let exclude_patterns: Vec<Pattern> = cli
-        .exclude
-        .iter()
-        .flat_map(|s| s.split('|'))
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(parse_glob_pattern)
-        .collect::<Result<Vec<_>, _>>()?;
+    let pattern_glob = parse_patterns(&cli.pattern)?;
+    let exclude_patterns = parse_patterns(&cli.exclude)?;
 
     Ok(TreeOptions {
         all_files: cli.all_files,
@@ -457,5 +471,31 @@ mod tests {
         let args = vec!["tree".to_string(), "--invalid-flag".to_string()];
         let result = run_with_args(args);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn literal_closing_bracket_keeps_pipes_inside_classes() {
+        for (value, negated) in [("[]|]*|*.rs", false), ("[!]|]*|*.rs", true)] {
+            let cli = Cli::try_parse_from(["tree", "-P", value, "-I", value]).unwrap();
+            let options = cli_to_options(&cli).unwrap();
+            for patterns in [options.pattern_glob, options.exclude_patterns] {
+                assert_eq!(patterns.len(), 2);
+                assert_eq!(patterns[0].matches("]x"), !negated);
+                assert_eq!(patterns[0].matches("|x"), !negated);
+                assert_eq!(patterns[0].matches("other"), negated);
+                assert!(patterns[1].matches("lib.rs"));
+            }
+        }
+    }
+
+    #[test]
+    fn preserve_literal_spaces_pipes_and_empty_patterns() {
+        let patterns = parse_patterns(&["| leading|[a|b]*||end |".into(), "".into()]).unwrap();
+        assert_eq!(patterns.len(), 4);
+        assert!(patterns[0].matches(" leading"));
+        assert!(patterns[1].matches("|name"));
+        assert!(patterns[2].matches("end "));
+        assert!(!patterns[3].matches("name"));
+        assert!(Cli::try_parse_from(["tree", "-L", "0"]).is_err());
     }
 }
