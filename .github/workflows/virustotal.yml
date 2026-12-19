@@ -43,16 +43,16 @@ jobs:
             echo "Invalid release tag: $RELEASE_TAG"
             exit 1
           fi
-          if [[ -z "$VT_API_KEY" ]]; then
-            echo "The VT_API_KEY repository secret is not configured."
-            exit 1
-          fi
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
       - name: Download release executables
         id: download
         timeout-minutes: 15
         run: |
+          if [[ -z "$VT_API_KEY" ]]; then
+            echo "The VT_API_KEY repository secret is not configured."
+            exit 1
+          fi
           mkdir -p release-assets scan-targets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
 
