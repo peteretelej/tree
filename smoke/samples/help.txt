@@ -35,7 +35,8 @@ Options:
       --fromfile              Read listing from file/stdin
       --icons                 Show icons for files and directories based on their type and extension.
       --prune                 Prune directories with no matching files when using -P or -I. Has increased memory usage.
-      --matchdirs             Include directory names in -P pattern matching. Matched directories show all contents.
+      --matchdirs             Match directory names with -P. Include files directly inside matching directories.
       --gitignore             Exclude entries matching .gitignore rules.
+      --highlight             Underline names matching -P unless --no-color is set.
   -h, --help                  Print help
   -V, --version               Print version

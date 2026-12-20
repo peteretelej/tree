@@ -1,4 +1,5 @@
 use ansi_term::Colour::{Blue, Cyan, Green, Red, Yellow};
+use ansi_term::Style;
 use is_executable::IsExecutable;
 use std::fs;
 use std::path::Path;
@@ -10,58 +11,26 @@ pub fn colorize(entry: &fs::DirEntry, text: &str) -> String {
         Err(_) => return text.to_string(), // Return original text if file type fails
     };
 
-    let path = entry.path();
-    colorize_path(&path, file_type, text)
+    name_style(&entry.path(), file_type.is_dir(), Some(file_type))
+        .paint(text)
+        .to_string()
 }
 
-pub(crate) fn colorize_path(path: &Path, file_type: fs::FileType, text: &str) -> String {
-    // Use is_executable crate for cross-platform check
-    let is_exec = path.is_executable();
-    let extension = path.extension().and_then(|ext| ext.to_str());
-
-    colorize_entry_name(
-        text,
-        file_type.is_dir(),
-        file_type.is_symlink(),
-        is_exec,
-        extension,
-    )
-}
-
-// Colorize an entry that has no filesystem metadata (--fromfile). Symlink and
-// executable state are unknown for parsed listings, so only directory and
-// extension rules apply.
-pub(crate) fn colorize_virtual_path(path: &Path, is_dir: bool, text: &str) -> String {
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    colorize_entry_name(text, is_dir, false, false, extension)
-}
-
-fn colorize_entry_name(
-    text: &str,
-    is_dir: bool,
-    is_symlink: bool,
-    is_exec: bool,
-    extension: Option<&str>,
-) -> String {
+pub(super) fn name_style(path: &Path, is_dir: bool, file_type: Option<fs::FileType>) -> Style {
     if is_dir {
-        Blue.bold().paint(text).to_string()
-    } else if is_symlink {
-        Cyan.paint(text).to_string()
-    } else if is_exec {
-        Green.paint(text).to_string()
-    } else if let Some(extension) = extension {
-        // Convert extension to lowercase once
+        Blue.bold()
+    } else if file_type.is_some_and(|ft| ft.is_symlink()) {
+        Cyan.normal()
+    } else if file_type.is_some() && path.is_executable() {
+        Green.normal()
+    } else if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
         match extension.to_lowercase().as_str() {
-            // Archives
-            "tar" | "gz" | "xz" | "bz2" | "zip" | "7z" => Red.paint(text).to_string(),
-            // Images
-            "jpg" | "jpeg" | "bmp" | "gif" | "png" => Yellow.paint(text).to_string(),
-            // Default: no color for other extensions
-            _ => text.to_string(),
+            "tar" | "gz" | "xz" | "bz2" | "zip" | "7z" => Red.normal(),
+            "jpg" | "jpeg" | "bmp" | "gif" | "png" => Yellow.normal(),
+            _ => Style::new(),
         }
     } else {
-        // Default: no color if no extension or invalid UTF-8
-        text.to_string()
+        Style::new()
     }
 }
 

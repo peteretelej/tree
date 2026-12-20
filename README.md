@@ -23,6 +23,7 @@ Website: [https://peteretelej.github.io/tree/](https://peteretelej.github.io/tre
 - [x] Display the size of each file (`-s` or `--size`)
 - [x] Display file sizes in human-readable units (`-H` or `--human-readable`)
 - [x] Colorize output with built-in colors (`-C` or `--color`)
+- [x] Underline names matching `-P` (`--highlight`)
 - [x] Exclude files matched by `.gitignore` and `.ignore` (`--gitignore`)
 - [x] Turn Colorization off (`-n` or `--no-color`)
 - [x] Use ASCII characters for tree display (`-A` or `--ascii`)
@@ -122,7 +123,12 @@ For example:
 
 # Hide directories that have no matching files
 ./tree --pattern="*.txt" --exclude="*.log" --prune .
+
+# Underline matching files and directories while keeping file-type colors
+./tree -P "src|*.rs" --matchdirs --highlight --color .
 ```
+
+`--highlight` works with or without `--color`, including in `--fromfile` listings. Only names that match `-P` directly are underlined. Files shown because their parent matched keep their usual appearance. Without `-P` the flag has no effect. `--no-color` disables both colors and underlining.
 
 ### Using as Rust Crate
 

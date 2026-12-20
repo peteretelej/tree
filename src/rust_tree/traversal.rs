@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-use crate::rust_tree::display::{colorize_path, colorize_virtual_path};
+use crate::rust_tree::display::name_style;
 use crate::rust_tree::icons::IconManager;
 // Conditionally import the permissions formatter only on Unix
 #[cfg(unix)]
@@ -20,13 +20,6 @@ use crate::rust_tree::fromfile::{
 use crate::rust_tree::gitignore::{glob_text, GitignoreRules};
 use crate::rust_tree::options::TreeOptions;
 use crate::rust_tree::utils::bytes_to_human_readable;
-
-#[derive(Clone, Copy)]
-enum IndentState {
-    Normal,
-    Highlight,
-    IsParentLast,
-}
 
 fn format_date(time: SystemTime) -> String {
     let seconds = match time.duration_since(UNIX_EPOCH) {
@@ -151,14 +144,74 @@ fn read_entry(
     }))
 }
 
+struct Names<'a> {
+    icons: Option<&'a IconManager>,
+    highlight: bool,
+}
+
+impl Names<'_> {
+    fn render(
+        &self,
+        options: &TreeOptions,
+        path: &Path,
+        filename: &std::ffi::OsStr,
+        targets_dir: bool,
+        file_type: Option<fs::FileType>,
+    ) -> String {
+        let text = if options.full_path {
+            path.as_os_str()
+        } else {
+            filename
+        }
+        .to_string_lossy();
+        let display = if let Some(icons) = self.icons {
+            let icon = icons.get_icon_for_entry(path, targets_dir);
+            format!("{icon} {text}")
+        } else {
+            text.into_owned()
+        };
+        if options.no_color {
+            return display;
+        }
+        let is_dir = file_type.map_or(targets_dir, |ft| ft.is_dir());
+        let style = if options.color {
+            name_style(path, is_dir, file_type)
+        } else {
+            ansi_term::Style::new()
+        };
+        let underline = self.highlight && (!is_dir || options.match_dirs) && {
+            let name = glob_text(filename);
+            options.pattern_glob.iter().any(|p| p.matches(&name))
+        };
+        if underline && (self.icons.is_some() || options.full_path) {
+            let name = filename.to_string_lossy();
+            if let Some(prefix) = display
+                .strip_suffix(name.as_ref())
+                .filter(|s| !s.is_empty())
+            {
+                return format!(
+                    "{}{}",
+                    style.paint(prefix),
+                    style.underline().paint(name.as_ref())
+                );
+            }
+        }
+        if underline {
+            style.underline().paint(display).to_string()
+        } else if style.is_plain() {
+            display
+        } else {
+            style.paint(display).to_string()
+        }
+    }
+}
+
 fn format_entry_line(
     info: &EntryInfo,
     options: &TreeOptions,
-    indent_state: &[IndentState],
+    indent_state: &[bool],
     is_last: bool,
-    this_entry_matches: bool,
-    has_parent_matched: bool,
-    icon_manager: Option<&IconManager>,
+    names: &Names,
 ) -> std::io::Result<String> {
     let path = &info.path;
     let mut line = String::new();
@@ -184,17 +237,12 @@ fn format_entry_line(
     // Indent only if not disabled and depth > 0.
     // Note: indent_state is empty when depth == 0.
     if !options.no_indent && !indent_state.is_empty() {
-        for indent_state in indent_state.iter() {
-            match indent_state {
-                IndentState::Normal => {
-                    let vertical_line = if options.ascii { "|   " } else { "│   " };
-                    line.push_str(vertical_line);
-                }
-                IndentState::Highlight => {
-                    let vertical_line = if options.ascii { "|   " } else { "│   " };
-                    line.push_str(&ansi_term::Colour::Red.paint(vertical_line).to_string());
-                }
-                IndentState::IsParentLast => line.push_str("    "),
+        for &is_parent_last in indent_state.iter() {
+            if is_parent_last {
+                line.push_str("    ");
+            } else {
+                let vertical_line = if options.ascii { "|   " } else { "│   " };
+                line.push_str(vertical_line);
             }
         }
     }
@@ -209,38 +257,15 @@ fn format_entry_line(
         (false, false, true) => "|-- ",
         (false, false, false) => "├── ",
     };
-    if has_parent_matched && !options.no_color {
-        line.push_str(&ansi_term::Colour::Red.paint(line_prefix).to_string());
-    } else {
-        line.push_str(line_prefix);
-    }
+    line.push_str(line_prefix);
 
-    // --- Name (potentially colored) ---
-    let name_part = if options.full_path {
-        path.display().to_string()
-    } else {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-
-    // Add icon if enabled
-    let display_name = if let Some(icon_manager) = icon_manager {
-        let icon = icon_manager.get_icon_for_entry(path, info.targets_dir);
-        format!("{icon} {name_part}")
-    } else {
-        name_part
-    };
-
-    let colored_name = if this_entry_matches && !options.no_color {
-        ansi_term::Colour::Red.paint(&display_name).to_string()
-    } else if options.no_color || !options.color {
-        display_name
-    } else {
-        colorize_path(path, file_type, &display_name)
-    };
-    line.push_str(&colored_name);
+    line.push_str(&names.render(
+        options,
+        path,
+        path.file_name().unwrap_or_default(),
+        info.targets_dir,
+        Some(file_type),
+    ));
 
     // --- Append indicator if -F/--classify is enabled ---
     if options.classify {
@@ -344,7 +369,10 @@ pub fn traverse_directory<P: AsRef<Path>, W: Write>(
     let walk = Walk {
         root: root_path.as_ref(),
         options,
-        icons: options.icons.then_some(icon_manager),
+        names: Names {
+            icons: options.icons.then_some(icon_manager),
+            highlight: false,
+        },
     };
     walk.run(
         writer,
@@ -360,7 +388,7 @@ pub fn traverse_directory<P: AsRef<Path>, W: Write>(
 struct Walk<'a> {
     root: &'a Path,
     options: &'a TreeOptions,
-    icons: Option<&'a IconManager>,
+    names: Names<'a>,
 }
 
 impl Walk<'_> {
@@ -492,54 +520,23 @@ impl Walk<'_> {
         let raw = self.raw_entries(path, depth)?;
         let entries = self.prepare(raw, depth, matched, rules)?;
         let found = !entries.is_empty();
-        let mut indent = indent
-            .iter()
-            .map(|&last| {
-                if last {
-                    IndentState::IsParentLast
-                } else {
-                    IndentState::Normal
-                }
-            })
-            .collect();
-        self.emit(writer, entries, depth, stats, &mut indent, matched, rules)?;
+        self.emit(writer, entries, depth, stats, &mut indent.to_vec(), rules)?;
         Ok(found)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
         writer: &mut impl Write,
         entries: Vec<EntryInfo>,
         depth: usize,
         stats: &mut (u64, u64),
-        indent: &mut Vec<IndentState>,
-        has_parent_matches: bool,
+        indent: &mut Vec<bool>,
         rules: &GitignoreRules,
     ) -> io::Result<()> {
         let count = entries.len();
         for (i, info) in entries.into_iter().enumerate() {
             let last = i + 1 == count;
-            let this_entry_matches = if info.metadata.is_dir() {
-                dir_matches_pattern(&info.path, self.options)
-            } else {
-                info.path.file_name().is_some_and(|name| {
-                    let name = glob_text(name);
-                    self.options
-                        .pattern_glob
-                        .iter()
-                        .any(|pattern| pattern.matches(&name))
-                })
-            };
-            let line = format_entry_line(
-                &info,
-                self.options,
-                indent,
-                last,
-                this_entry_matches,
-                has_parent_matches,
-                self.icons,
-            )?;
+            let line = format_entry_line(&info, self.options, indent, last, &self.names)?;
             writeln!(writer, "{line}")?;
             if info.targets_dir {
                 stats.0 += 1;
@@ -554,25 +551,9 @@ impl Walk<'_> {
             {
                 continue;
             }
-            let next_indent = if last {
-                IndentState::IsParentLast
-            } else if has_parent_matches && !self.options.no_color {
-                IndentState::Highlight
-            } else {
-                IndentState::Normal
-            };
-            indent.push(next_indent);
-            let child_matches = has_parent_matches || this_entry_matches;
+            indent.push(last);
             if self.prune() {
-                self.emit(
-                    writer,
-                    info.children,
-                    depth + 1,
-                    stats,
-                    indent,
-                    child_matches,
-                    rules,
-                )?;
+                self.emit(writer, info.children, depth + 1, stats, indent, rules)?;
             } else {
                 let (children, nested) = self.children(&info.path, depth, rules)?;
                 self.emit(
@@ -581,7 +562,6 @@ impl Walk<'_> {
                     depth + 1,
                     stats,
                     indent,
-                    child_matches,
                     nested.as_ref().unwrap_or(rules),
                 )?;
             }
@@ -592,10 +572,23 @@ impl Walk<'_> {
 }
 
 pub fn list_directory<P: AsRef<Path>>(path: P, options: &TreeOptions) -> std::io::Result<()> {
+    list_with_highlight(path.as_ref(), options, false)
+}
+
+pub(super) fn list_with_highlight(
+    path: &Path,
+    options: &TreeOptions,
+    highlight: bool,
+) -> io::Result<()> {
+    let highlight = highlight && !options.pattern_glob.is_empty();
     if options.from_file {
-        list_from_input(path.as_ref(), options)
+        let tree = load_listing(path, options)?;
+        display_virtual_tree_with_writer(tree, options, create_writer(options)?, highlight)
     } else {
-        list_from_filesystem(path.as_ref(), options)
+        if options.output_file.is_some() || options.full_path {
+            fs::read_dir(path)?;
+        }
+        list_from_filesystem_with_writer(path, options, create_writer(options)?, highlight)
     }
 }
 
@@ -655,9 +648,10 @@ pub fn list_directory_as_string<P: AsRef<Path>>(
             load_listing(path.as_ref(), options)?,
             options,
             &mut buffer,
+            false,
         )?;
     } else {
-        list_from_filesystem_with_writer(path.as_ref(), options, &mut buffer)?;
+        list_from_filesystem_with_writer(path.as_ref(), options, &mut buffer, false)?;
     }
 
     String::from_utf8(buffer).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -677,28 +671,16 @@ fn create_writer(options: &TreeOptions) -> std::io::Result<Box<dyn Write>> {
     }
 }
 
-fn list_from_input(input_path: &Path, options: &TreeOptions) -> std::io::Result<()> {
-    let tree = load_listing(input_path, options)?;
-    display_virtual_tree_with_writer(tree, options, create_writer(options)?)
-}
-
 fn load_listing(input_path: &Path, options: &TreeOptions) -> io::Result<VirtualTree> {
     let lines = read_file_listing(input_path)?;
     Ok(build_virtual_tree(parse_file_listing(lines), options))
-}
-
-fn list_from_filesystem(current_path: &Path, options: &TreeOptions) -> std::io::Result<()> {
-    if options.output_file.is_some() || options.full_path {
-        fs::read_dir(current_path)?;
-    }
-    let writer = create_writer(options)?;
-    list_from_filesystem_with_writer(current_path, options, writer)
 }
 
 fn list_from_filesystem_with_writer<W: Write>(
     current_path: &Path,
     options: &TreeOptions,
     mut writer: W,
+    highlight: bool,
 ) -> std::io::Result<()> {
     let display_path = if options.full_path {
         current_path.display().to_string()
@@ -725,7 +707,10 @@ fn list_from_filesystem_with_writer<W: Write>(
     Walk {
         root: current_path,
         options,
-        icons: icon_manager.as_ref(),
+        names: Names {
+            icons: icon_manager.as_ref(),
+            highlight,
+        },
     }
     .run(
         &mut writer,
@@ -763,6 +748,7 @@ fn display_virtual_tree_with_writer<W: Write>(
     virtual_tree: VirtualTree,
     options: &TreeOptions,
     mut writer: W,
+    highlight: bool,
 ) -> std::io::Result<()> {
     use std::collections::HashMap;
 
@@ -819,7 +805,10 @@ fn display_virtual_tree_with_writer<W: Write>(
             &children,
             options,
             &mut stats,
-            icon_manager.as_ref(),
+            &Names {
+                icons: icon_manager.as_ref(),
+                highlight,
+            },
         )?;
     }
 
@@ -859,6 +848,11 @@ fn virtual_children<'a, 'b>(
     }
 }
 
+fn virtual_name(entry: &FileEntry) -> &str {
+    // Imported listings can contain literal "." and ".." directory names.
+    entry.path.rsplit('/').next().unwrap_or_default()
+}
+
 fn collect_virtual_entries<'a>(
     entries: &[&'a FileEntry],
     all_children: &std::collections::HashMap<String, Vec<&'a FileEntry>>,
@@ -879,7 +873,10 @@ fn collect_virtual_entries<'a>(
         let index = visible.len();
         visible.push((entry, depth, true));
         if entry.is_dir {
-            let child_matched = dir_matches_pattern(Path::new(&entry.path), options);
+            let child_matched = options.match_dirs && {
+                let filename = virtual_name(entry);
+                options.pattern_glob.iter().any(|p| p.matches(filename))
+            };
             if let Some(children) = virtual_children(entry, all_children, options) {
                 collect_virtual_entries(
                     children,
@@ -908,7 +905,7 @@ fn display_virtual_entries<W: Write>(
     all_children: &std::collections::HashMap<String, Vec<&FileEntry>>,
     options: &TreeOptions,
     stats: &mut (u32, u32),
-    icons: Option<&IconManager>,
+    names: &Names,
 ) -> io::Result<()> {
     let mut visible = Vec::new();
     collect_virtual_entries(entries, all_children, options, 0, false, &mut visible)?;
@@ -919,7 +916,7 @@ fn display_virtual_entries<W: Write>(
             Some(0) if entry.is_dir && all_children.contains_key(&entry.path) => None,
             size => size,
         };
-        display_virtual_entry(writer, entry, size, options, &indent, last, icons)?;
+        display_virtual_entry(writer, entry, size, options, &indent, last, names)?;
         if entry.is_dir {
             stats.0 += 1;
             indent.push(!last);
@@ -937,7 +934,7 @@ fn display_virtual_entry<W: Write>(
     options: &TreeOptions,
     indent_state: &[bool],
     is_last: bool,
-    icon_manager: Option<&IconManager>,
+    names: &Names,
 ) -> std::io::Result<()> {
     // Build prefix
     let mut prefix = String::new();
@@ -957,32 +954,13 @@ fn display_virtual_entry<W: Write>(
         }
     }
 
-    // Get filename
-    let filename = if let Some(pos) = entry.path.rfind('/') {
-        &entry.path[pos + 1..]
-    } else {
-        &entry.path
-    };
-
-    // Build display name
-    let mut display_name = if options.full_path {
-        entry.path.clone()
-    } else {
-        filename.to_string()
-    };
-
-    // Add icon if enabled
-    if let Some(icon_manager) = icon_manager {
-        let path = Path::new(&entry.path);
-        let icon = icon_manager.get_icon_for_entry(path, entry.is_dir);
-        display_name = format!("{icon} {display_name}");
-    }
-
-    // Colorize the name before metadata is attached, so the size and classify
-    // markers stay outside the escape sequence (matches format_entry_line).
-    if !options.no_color && options.color {
-        display_name = colorize_virtual_path(Path::new(&entry.path), entry.is_dir, &display_name);
-    }
+    let mut display_name = names.render(
+        options,
+        Path::new(&entry.path),
+        virtual_name(entry).as_ref(),
+        entry.is_dir,
+        None,
+    );
 
     // Add file type indicator
     if options.classify && entry.is_dir {
@@ -1010,11 +988,7 @@ fn should_skip_virtual_entry(
     options: &TreeOptions,
     parent_matched: bool,
 ) -> std::io::Result<bool> {
-    let filename = if let Some(pos) = entry.path.rfind('/') {
-        &entry.path[pos + 1..]
-    } else {
-        &entry.path
-    };
+    let filename = virtual_name(entry);
 
     let is_hidden = filename.starts_with('.');
     if !options.all_files && is_hidden {
@@ -1083,7 +1057,7 @@ mod tests {
 
             assert!(list_directory_as_string(path.join("missing"), options).is_err());
             let mut full = &mut [][..];
-            assert!(list_from_filesystem_with_writer(path, options, &mut full).is_err());
+            assert!(list_from_filesystem_with_writer(path, options, &mut full, false).is_err());
         }
 
         let unreadable = fs::read_dir(path)
