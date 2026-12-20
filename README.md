@@ -208,17 +208,30 @@ For VS Code users, add this to your settings.json:
 <details>
 <summary>tree cli Release Process</summary>
 
-Update version in `Cargo.toml` and push a tag:
+Update the package version in `Cargo.toml`. Refresh `Cargo.lock` with stable Cargo and `Cargo-win7.lock` in a separate copy using Rust 1.75 and the Windows 7 build steps above. Keep the two lockfiles separate.
 
 ```bash
 # Update version in Cargo.toml to 1.2.3
-git add Cargo.toml
+git add Cargo.toml Cargo.lock Cargo-win7.lock
 git commit -m "version 1.2.3"
-git tag -a v1.2.3 -m "tree v1.2.3"
+```
+
+Push your branch and merge the version change into `main` through the usual review process. Wait for the [CI workflow](https://github.com/peteretelej/tree/actions/workflows/ci.yml) to pass on the resulting push to `main`. Copy the full commit SHA from that successful run. A squash merge, for example, changes the commit SHA.
+
+```bash
+git fetch origin main &&
+read -r -p "Tested main commit SHA: " release_commit &&
+[[ "$release_commit" =~ ^[0-9a-f]{40}$ ]] &&
+git merge-base --is-ancestor "$release_commit" FETCH_HEAD &&
+git tag -a v1.2.3 -m "tree v1.2.3" "$release_commit" &&
 git push origin v1.2.3
 ```
 
 GitHub Actions will automatically build binaries and publish to GitHub releases and crates.io.
+
+If a draft upload or crate publication fails, re-run the failed jobs in the same workflow run. Each attempt checks all 13 downloads. If crates.io already accepted the version, the retry skips the upload only after confirming the version is still available and its checksum matches a fresh `cargo package --locked` build. A yanked version or checksum mismatch stops the release for investigation.
+
+If only the final GitHub release publication fails, re-run just that failed job.
 
 </details>
 

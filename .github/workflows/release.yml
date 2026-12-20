@@ -6,169 +6,83 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  create-release:
+  version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/create-gh-release-action@v1
-        with:
-          # (optional) title of the release
-          title: tree Release ${{ github.ref_name }}
-          # (required) GitHub token for creating GitHub Releases.
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  upload-assets:
-    needs: create-release
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-            name: Linux-amd64
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            name: Linux-arm64
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            name: macOS-amd64
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            name: macOS-arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Build and upload assets
-        uses: taiki-e/upload-rust-binary-action@v1
-        with:
-          bin: tree
-          # Customize archive name to use user-friendly platform names
-          archive: tree-${{ github.ref_name }}-${{ matrix.name }}
-          target: ${{ matrix.target }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  setup-windows-tools:
-    runs-on: windows-latest
-    steps:
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install cargo-wix
-        run: cargo install cargo-wix
-
-      - name: Cache cargo-wix
-        id: cache-cargo-wix
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/bin/cargo-wix.exe
-          key: ${{ runner.os }}-cargo-wix-v1
-
-  windows-builds:
-    needs: [create-release, setup-windows-tools]
-    runs-on: windows-latest
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-pc-windows-msvc
-            name: Windows-64bit
-          - target: i686-pc-windows-msvc
-            name: Windows-32bit
-          - target: aarch64-pc-windows-msvc
-            name: Windows-arm64
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Windows 7 compatible lockfile
-        shell: pwsh
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check release tag against the crate version
         run: |
-          Copy-Item "Cargo-win7.lock" -Destination "Cargo.lock" -Force
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "rust_tree") | .version')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected tag v$version"
+            exit 1
+          fi
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.75.0
-        with:
-          targets: ${{ matrix.target }}
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
 
-      - name: Restore cargo-wix from cache
-        uses: actions/cache/restore@v3
-        with:
-          path: ~/.cargo/bin/cargo-wix.exe
-          key: ${{ runner.os }}-cargo-wix-v1
-          fail-on-cache-miss: true
-
-      - name: Install WiX Toolset
-        shell: pwsh
-        run: |
-          curl -L -o wix311-binaries.zip https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip
-          Expand-Archive wix311-binaries.zip -DestinationPath wix
-          $env:PATH += ";$(Get-Location)\wix"
-          echo "$(Get-Location)\wix" | Out-File -FilePath $env:GITHUB_PATH -Append
-
-      - name: Build Windows binary
-        run: cargo build --release --target ${{ matrix.target }}
-        env:
-          RUSTFLAGS: "-C target-feature=+crt-static"
-
-      - name: Create zip archive
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "target/${{ matrix.target }}/release/tree.exe" -DestinationPath "tree-${{ github.ref_name }}-${{ matrix.name }}.zip" -Force
-
-      - name: Upload zip to release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: tree-${{ github.ref_name }}-${{ matrix.name }}.zip
-          asset_name: tree-${{ github.ref_name }}-${{ matrix.name }}.zip
-          tag: ${{ github.ref }}
-          overwrite: true
-
-      - name: Copy executable with version in filename
-        shell: pwsh
-        run: |
-          Copy-Item "target/${{ matrix.target }}/release/tree.exe" -Destination "tree-${{ github.ref_name }}_${{ matrix.name }}.exe" -Force
-
-      - name: Upload executable to release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: tree-${{ github.ref_name }}_${{ matrix.name }}.exe
-          asset_name: tree-${{ github.ref_name }}_${{ matrix.name }}.exe
-          tag: ${{ github.ref }}
-          overwrite: true
-
-      - name: Create MSI package
-        shell: pwsh
-        run: |
-          # Build MSI with debug output
-          cargo wix --target ${{ matrix.target }} --output "tree-${{ github.ref_name }}-${{ matrix.name }}.msi" --nocapture
-
-      - name: Upload MSI to release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: tree-${{ github.ref_name }}-${{ matrix.name }}.msi
-          asset_name: tree-${{ github.ref_name }}-${{ matrix.name }}.msi
-          tag: ${{ github.ref }}
-          overwrite: true
+  assets:
+    needs: checks
+    uses: ./.github/workflows/test-release.yml
+    with:
+      version_tag: ${{ github.ref_name }}
 
   publish-crate:
-    needs: create-release
+    needs: assets
     runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.draft.outputs.verified }}
+    permissions:
+      actions: read
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Publish to crates.io
-        run: cargo publish
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Check for a crate accepted on a previous attempt
+        if: github.run_attempt != '1'
+        id: crate
+        run: python3 scripts/release.py check-crate
+      - name: Upload and verify draft assets
+        id: draft
         env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'tree-*' --dir "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/scripts/release.py" draft
+      - name: Publish to crates.io
+        if: steps.crate.outputs.published != 'true'
+        run: |
+          test -n "$VERIFIED_DRAFT"
+          cargo publish --locked
+        env:
+          VERIFIED_DRAFT: ${{ steps.draft.outputs.verified }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  publish-release:
+    needs: publish-crate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Publish the verified draft
+        run: python3 scripts/release.py publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_DRAFT: ${{ needs.publish-crate.outputs.verified }}
