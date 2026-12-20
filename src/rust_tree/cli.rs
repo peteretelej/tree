@@ -5,7 +5,7 @@ use glob::Pattern;
 use std::io;
 
 use crate::rust_tree::options::TreeOptions;
-use crate::rust_tree::traversal::list_directory;
+use crate::rust_tree::traversal::list_with_highlight;
 
 // Custom function to validate the glob pattern
 pub fn parse_glob_pattern(s: &str) -> Result<Pattern, String> {
@@ -172,7 +172,7 @@ pub struct Cli {
 
     #[arg(
         long = "matchdirs",
-        help = "Include directory names in -P pattern matching. Matched directories show all contents."
+        help = "Match directory names with -P. Include files directly inside matching directories."
     )]
     pub match_dirs: bool,
 
@@ -248,26 +248,35 @@ pub fn cli_to_options(cli: &Cli) -> Result<TreeOptions, String> {
     })
 }
 
+// Keep exhaustive literals of the public Cli and TreeOptions structs compatible.
+#[derive(Parser)]
+struct Invocation {
+    #[command(flatten)]
+    cli: Cli,
+
+    #[arg(long, help = "Underline names matching -P unless --no-color is set.")]
+    highlight: bool,
+}
+
+impl Invocation {
+    fn run(self) -> io::Result<()> {
+        let options = cli_to_options(&self.cli).map_err(|e| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid pattern: {e}"))
+        })?;
+        list_with_highlight(self.cli.path.as_ref(), &options, self.highlight)
+    }
+}
+
 /// Main CLI execution function
 pub fn run_cli() -> io::Result<()> {
-    let cli = Cli::parse();
-    let options = cli_to_options(&cli).map_err(|e| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid pattern: {e}"))
-    })?;
-
-    list_directory(&cli.path, &options)
+    Invocation::parse().run()
 }
 
 /// Execute with provided arguments (useful for testing)
 pub fn run_with_args(args: Vec<String>) -> io::Result<()> {
-    let cli =
-        Cli::try_parse_from(args).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-
-    let options = cli_to_options(&cli).map_err(|e| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid pattern: {e}"))
-    })?;
-
-    list_directory(&cli.path, &options)
+    Invocation::try_parse_from(args)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+        .run()
 }
 
 #[cfg(test)]

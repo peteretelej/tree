@@ -1,9 +1,9 @@
 //! Table-driven harnesses covering both renderers at once.
 //!
 //! `tree` has two independent renderers: one walks a real directory, the other
-//! renders a listing supplied via `--fromfile`. They share only `TreeOptions`
-//! and no formatting code, so every flag must be wired twice and nothing fails
-//! when the second wiring is forgotten. Issue #68 (`--color`) was one symptom;
+//! renders a listing supplied via `--fromfile`. Both use the same name
+//! formatter, but each still decides which entries to render and how.
+//! Issue #68 (`--color`) was one symptom of missing flag support;
 //! `-r`, `--filelimit` and `--icons` were silently ignored the same way.
 //!
 //! Rather than hand-writing a `--fromfile` test per flag, these two harnesses
@@ -18,8 +18,8 @@
 //! the same way; "changes output" passes when the change itself is wrong. Run
 //! together they cover both failure modes.
 //!
-//! Adding a flag to `tree` means adding one row to each table below, not
-//! writing a new test function.
+//! Add a row to each table for flags exposed by `TreeOptions`. Exercise
+//! CLI-only flags through the executable with the same fixtures.
 
 use glob::Pattern;
 use rstest::rstest;
@@ -310,4 +310,146 @@ fn flags_modify_their_companion_option() {
         assert!(!render(&fx, mode, "-P adir").contains("x.rs"));
         assert!(render(&fx, mode, "--matchdirs -P adir").contains("x.rs"));
     }
+}
+
+#[rstest]
+#[case(Mode::Filesystem)]
+#[case(Mode::FromFile)]
+fn highlight_only_direct_matches(#[case] mode: Mode) {
+    let fx = fixture();
+    let run = |args: &[&str]| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tree"));
+        match mode {
+            Mode::Filesystem => cmd.arg(&fx.root),
+            Mode::FromFile => cmd.arg("--fromfile").arg(&fx.listing),
+        };
+        let output = cmd.args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        body(&String::from_utf8(output.stdout).unwrap())
+    };
+    let filtered = |extra: &[&str]| {
+        let mut args = vec![
+            "--matchdirs",
+            "--prune",
+            "-F",
+            "-P",
+            "adir|b.txt",
+            "-P",
+            "*.rs",
+            "-I",
+            "x.rs",
+        ];
+        args.extend_from_slice(extra);
+        run(&args)
+    };
+    let plain = "├── adir/
+├── b.txt
+└── cdir/
+    ├── deep/
+    │   └── z.rs
+    └── y.rs
+
+3 directories, 3 files";
+    assert_eq!(filtered(&[]), plain);
+    assert!(filtered(&["-C"]).starts_with("├── \x1b[1;34madir\x1b[0m/\n├── b.txt\n"));
+    assert_eq!(filtered(&["--highlight", "--no-color", "-C"]), plain);
+    assert_eq!(filtered(&["--no-color", "-C", "--highlight"]), plain);
+    assert_eq!(run(&["--highlight"]), run(&[]));
+    assert_eq!(run(&["--highlight", "-C"]), run(&["-C"]));
+    assert_eq!(run(&["--highlight", "-I", "*.rs"]), run(&["-I", "*.rs"]));
+
+    let highlighted = plain
+        .replace("adir", "\x1b[4madir\x1b[0m")
+        .replace("b.txt", "\x1b[4mb.txt\x1b[0m")
+        .replace("z.rs", "\x1b[4mz.rs\x1b[0m")
+        .replace("y.rs", "\x1b[4my.rs\x1b[0m");
+    assert_eq!(filtered(&["--highlight"]), highlighted);
+    assert_eq!(
+        filtered(&["--highlight", "-C"]),
+        highlighted
+            .replace("\x1b[4madir", "\x1b[1;4;34madir")
+            .replace("cdir", "\x1b[1;34mcdir\x1b[0m")
+            .replace("deep", "\x1b[1;34mdeep\x1b[0m")
+    );
+    assert_eq!(
+        run(&[
+            "--highlight",
+            "--matchdirs",
+            "-P",
+            "adir",
+            "-A",
+            "--noreport"
+        ]),
+        "|-- \x1b[4madir\x1b[0m\n|   `-- x.rs\n|-- cdir\n|   `-- deep\n`-- many"
+    );
+    let full = run(&["--highlight", "-P", "adir|x.rs", "-i", "-f", "--icons"]);
+    assert_eq!(full.matches('\x1b').count(), 2);
+    assert!(full.contains("\x1b[4mx.rs\x1b[0m"));
+}
+
+#[test]
+fn highlight_preserves_archive_color_and_ignore_rules() {
+    let fx = fixture();
+    fs::write(fx.root.join(".gitignore"), "skip.zip\n").unwrap();
+    fs::write(fx.root.join("skip.zip"), "").unwrap();
+    fs::write(fx.root.join("keep.zip"), "x").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tree"))
+        .args([
+            "-P",
+            "*.zip",
+            "--prune",
+            "--gitignore",
+            "--highlight",
+            "-C",
+            "-s",
+        ])
+        .arg(&fx.root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        body(&String::from_utf8(output.stdout).unwrap()),
+        "└── \x1b[4;31mkeep.zip\x1b[0m [    1B]\n\n0 directories, 1 file"
+    );
+}
+
+#[rstest]
+#[case("../note.txt\n", "..", "..\nnote.txt\n", "..\nnote.txt\n")]
+#[case("outer/./child.txt\n", "outer", "outer\n.\n", "outer\n")]
+#[case(
+    "outer/./child.txt\n",
+    ".",
+    "outer\n.\nchild.txt\n",
+    "outer\n.\nchild.txt\n"
+)]
+fn virtual_dot_directories_match_literal_names(
+    #[case] listing: &str,
+    #[case] pattern: &str,
+    #[case] plain: &str,
+    #[case] pruned: &str,
+    #[values(false, true)] prune: bool,
+    #[values(false, true)] highlight: bool,
+) {
+    let mut cmd = assert_cmd::Command::new(env!("CARGO_BIN_EXE_tree"));
+    cmd.args([
+        "--fromfile",
+        "-a",
+        "--matchdirs",
+        "-i",
+        "--noreport",
+        "-P",
+        pattern,
+    ]);
+    let mut expected = if prune { pruned } else { plain }.to_owned();
+    if prune {
+        cmd.arg("--prune");
+    }
+    if highlight {
+        cmd.arg("--highlight");
+        expected = expected.replacen(pattern, &format!("\x1b[4m{pattern}\x1b[0m"), 1);
+    }
+    cmd.write_stdin(listing)
+        .assert()
+        .success()
+        .stdout(format!(".\n{expected}"));
 }
