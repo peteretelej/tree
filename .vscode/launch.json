@@ -7,7 +7,7 @@
         {
             "type": "lldb",
             "request": "launch",
-            "name": "Debug unit tests in library 'tree'",
+            "name": "Debug unit tests in library 'rust_tree'",
             "cargo": {
                 "args": [
                     "test",
@@ -16,7 +16,7 @@
                     "--package=rust_tree"
                 ],
                 "filter": {
-                    "name": "tree",
+                    "name": "rust_tree",
                     "kind": "lib"
                 }
             },
@@ -63,16 +63,16 @@
         {
             "type": "lldb",
             "request": "launch",
-            "name": "Debug integration test 'tree_tests'",
+            "name": "Debug integration test 'integration_tests'",
             "cargo": {
                 "args": [
                     "test",
                     "--no-run",
-                    "--test=tree_tests",
-                    "--package=tree"
+                    "--test=integration_tests",
+                    "--package=rust_tree"
                 ],
                 "filter": {
-                    "name": "tree_tests",
+                    "name": "integration_tests",
                     "kind": "test"
                 }
             },
