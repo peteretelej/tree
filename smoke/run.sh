@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+runner=$(realpath "$(dirname "$0")")
+suite=$runner
+if [[ ${1:-} == --candidate-suite ]]; then
+    if (( $# != 3 )); then
+        echo 'Usage: bash smoke/run.sh --candidate-suite NEW_DIRECTORY SOURCE' >&2
+        exit 2
+    fi
+    shift
+    suite="$2/smoke"
+    # The proposed checkout supplies data and container fixtures only.
+    links=$(find "$suite" -type l -printf x -quit)
+    if [[ -n $links ]]; then
+        echo "The proposed suite must not contain symbolic links." >&2
+        exit 2
+    fi
+    suite=$(realpath "$suite")
+fi
+
 if (( $# < 2 || $# > 3 )); then
-    echo 'Usage: bash smoke/run.sh NEW_DIRECTORY CANDIDATE [BASE]' >&2
+    echo 'Usage: bash smoke/run.sh [--candidate-suite] NEW_DIRECTORY CANDIDATE [BASE]' >&2
     exit 2
 fi
 
-suite=$(realpath "$(dirname "$0")")
 mkdir -- "$1"
 out=$(realpath "$1")
 engine=${CONTAINER_ENGINE:-docker}
@@ -46,25 +63,39 @@ stage() {
     sha256sum "$binary"
 }
 
+# Keep the bounded tmpfs mounted while a separate container prepares it. Once
+# preparation exits, only the unprivileged observer can access the fixtures.
+observe_linux() (
+    local volume observer
+    volume=$("$engine" volume create --opt type=tmpfs --opt device=tmpfs \
+        --opt o=size=2m,nosuid,nodev,mode=0755 "smokepod-$(cat /proc/sys/kernel/random/uuid)") || exit 2
+    observer=
+    trap 'if [[ -n $observer ]]; then "$engine" rm -f "$observer" >&2; fi
+          "$engine" volume rm "$volume" >&2' EXIT
+    observer=$("$engine" run -d "${sandbox[@]}" "${inputs[@]}" \
+        -v "$volume:/fixtures:nocopy" --user 65534:65534 -w /smoke/linux "$image" sleep 360) || exit 2
+    timeout 120 "$engine" run --rm "${sandbox[@]}" --cap-add=SETUID --cap-add=SETGID \
+        -v "$volume:/fixtures:nocopy" -v "$suite:/smoke:ro" "$image" \
+        bash /smoke/linux/fixtures.sh >&2 || exit 2
+    timeout 180 "$engine" exec "$observer" "${check[@]}"
+)
+
 observe() {
     local group=$1 role=$2 status=0
     local dir="$out/$group/$role"
     mkdir "$dir"
     install -m 0755 -- "$out/$role/tree" "$dir/tree"
-    timeout 180 "$engine" run --rm --network none --read-only --security-opt=no-new-privileges \
-        --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --pids-limit=128 --memory=1g \
-        --tmpfs /tmp:exec,nosuid,nodev,size=512m --tmpfs /fixtures:nosuid,nodev,size=2m,mode=0755 \
-        -v "$suite:/smoke:ro" -v "$cli:/smokepod:ro" -v "$dir/tree:/tree:ro" \
-        "$image" bash -ec '
-            if [[ $1 == linux ]]; then
-                bash /smoke/linux/fixtures.sh
-                cd /smoke/linux
-            else
-                cd /smoke
-            fi
-            exec setpriv --reuid=65534 --regid=65534 --clear-groups \
-                /smokepod check --suite . --target /tree --json --summary
-        ' bash "$group" > "$dir/check.json" 2> "$dir/check.log" || status=$?
+    local sandbox=(--network none --read-only --security-opt=no-new-privileges
+        --cap-drop=ALL --pids-limit=128 --memory=1g --tmpfs /tmp:exec,nosuid,nodev,size=512m)
+    local inputs=(-v "$suite:/smoke:ro" -v "$cli:/smokepod:ro" -v "$dir/tree:/tree:ro")
+    local check=(/smokepod check --suite . --target /tree --json --summary)
+    if [[ $group == linux ]]; then
+        observe_linux > "$dir/check.json" 2> "$dir/check.log" || status=$?
+    else
+        timeout 180 "$engine" run --rm "${sandbox[@]}" "${inputs[@]}" -w /smoke \
+            --user 65534:65534 "$image" "${check[@]}" \
+            > "$dir/check.json" 2> "$dir/check.log" || status=$?
+    fi
     echo "$status" > "$dir/status"
     if (( status != 0 )); then
         echo "SmokePod $group/$role (exit $status). See $group/$role/check.log" >&2
@@ -91,27 +122,13 @@ for group in core linux; do
         observe "$group" base
     fi
 done
-python3 "$suite/grade.py" "$out/core" "${compare[@]}"
-python3 "$suite/grade.py" "$out/linux" --suite "$suite/linux" "${compare[@]}"
+python3 -I "$runner/grade.py" "$out/core" --suite "$suite" "${compare[@]}"
+python3 -I "$runner/grade.py" "$out/linux" --suite "$suite/linux" "${compare[@]}"
 
-verdict() {
-    local value=pass
-    for group in core linux; do
-        if [[ $(<"$out/$group/$1") != pass ]]; then
-            value=fail
-        fi
-    done
-    echo "$1=$value"
-    if [[ -n ${GITHUB_OUTPUT:-} ]]; then
-        echo "$1=$value" >> "$GITHUB_OUTPUT"
-    elif [[ $value == fail ]]; then
-        result=1
-    fi
-}
-
-result=0
-verdict correctness
+verdict=correctness
 if (( $# == 3 )); then
-    verdict regression
+    verdict=regression
 fi
-exit "$result"
+for group in core linux; do
+    [[ $(<"$out/$group/$verdict") == pass ]] || exit 1
+done

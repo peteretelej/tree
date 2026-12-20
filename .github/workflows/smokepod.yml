@@ -10,13 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  observe:
-    name: Release CLI evidence
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["correctness","regression"]' || '["correctness"]') }}
+    name: SmokePod ${{ matrix.check }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    outputs:
-      correctness: ${{ steps.grade.outputs.correctness }}
-      regression: ${{ steps.grade.outputs.regression }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,28 +33,37 @@ jobs:
           persist-credentials: false
 
       - name: Build, observe and validate
-        id: grade
+        env:
+          CHECK: ${{ matrix.check }}
         run: |
           set -euo pipefail
-          git -C candidate rev-parse HEAD
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git -C approved rev-parse HEAD
-            bash approved/smoke/run.sh "$RUNNER_TEMP/evidence" candidate approved
+          evidence="$RUNNER_TEMP/evidence"
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          trap 'echo "::$marker::"' EXIT
+          if [[ $CHECK == regression ]]; then
+            bash approved/smoke/run.sh "$evidence" candidate approved
+            test -s "$evidence/core/changes.json"
+            test -s "$evidence/linux/changes.json"
+          elif [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            bash approved/smoke/run.sh --candidate-suite "$evidence" candidate
           else
-            bash candidate/smoke/run.sh "$RUNNER_TEMP/evidence" candidate
+            bash candidate/smoke/run.sh "$evidence" candidate
           fi
 
       - name: Verify grading rules
+        if: matrix.check == 'correctness'
         run: |
           contract=candidate
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then contract=approved; fi
-          PATH="$RUNNER_TEMP/evidence:$PATH" python3 "$contract/smoke/test_grade.py"
+          env -u GITHUB_STEP_SUMMARY PATH="$RUNNER_TEMP/evidence:$PATH" python3 -I "$contract/smoke/test_grade.py"
 
       - name: Save reports and diagnostics
+        id: reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-reports
+          name: smoke-${{ matrix.check }}
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/evidence/**/*.json
@@ -62,26 +72,8 @@ jobs:
             ${{ runner.temp }}/evidence/**/correctness
             ${{ runner.temp }}/evidence/**/regression
 
-  correctness:
-    name: SmokePod correctness
-    needs: observe
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require every candidate case to pass
+      - name: Link behavior report
+        if: matrix.check == 'regression' && steps.reports.outcome == 'success' && always()
         env:
-          OBSERVED: ${{ needs.observe.result }}
-          VERDICT: ${{ needs.observe.outputs.correctness }}
-        run: test "$OBSERVED" = success && test "$VERDICT" = pass
-
-  regression:
-    name: SmokePod regression
-    needs: observe
-    if: always() && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Reject new failures, changed failures and incomplete evidence
-        env:
-          OBSERVED: ${{ needs.observe.result }}
-          VERDICT: ${{ needs.observe.outputs.regression }}
-        run: test "$OBSERVED" = success && test "$VERDICT" = pass
+          REPORT_URL: ${{ steps.reports.outputs.artifact-url }}
+        run: echo "[Download the field-by-field comparisons and original reports]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"

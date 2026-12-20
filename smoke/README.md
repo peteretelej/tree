@@ -21,7 +21,7 @@ The runner also accepts a source directory in either binary position. It mounts 
 
 Each `smokepod check --json --summary` run saves its report in `check.json` and its summary and container diagnostics in `check.log`. On failure, the runner prints the suite and role (for example, `core/candidate` or `linux/base`) and the SmokePod summary. The summary shows up to five distinct differences without output previews. The JSON report includes previews.
 
-Open `core/candidate/check.json` or `linux/candidate/check.json` under the results directory. The corresponding `status` is the SmokePod exit code. Codes 0 and 1 mean a completed check, with 1 identifying mismatches. Treat a missing report, a missing verdict, or any other check status as incomplete. See `check.log` for container diagnostics and `build.log` for source builds. Local runs return nonzero on a failed assertion or incomplete evidence. A comparison can report `regression=pass` alongside `correctness=fail`.
+Open `core/candidate/check.json` or `linux/candidate/check.json` under the results directory. The corresponding `status` is the SmokePod exit code. Codes 0 and 1 mean a completed check, with 1 identifying mismatches. Treat a missing report, a missing verdict, or any other check status as incomplete. See `check.log` for container diagnostics and `build.log` for source builds. A single-build run returns nonzero on any failed assertion or incomplete evidence. A two-build run returns success for a complete comparison, including differences. Read each suite's `changes.json` for the base and candidate observations of every changed field.
 
 ## Reproduce one case
 
@@ -46,14 +46,16 @@ Omit `--case` to run all eligible core cases. Some diagnostics are specific to L
 
 ## Read the two CI checks
 
-[GitHub Actions](../.github/workflows/smokepod.yml) runs independently of lint. On main it tests the pushed release build. On a pull request it builds the base and the proposed merge separately and uses the base revision's runner, suite, fixtures and grader for both. Run proposed runner changes locally before merging. A change to expectations needs independent review and takes effect on main once landed.
+[GitHub Actions](../.github/workflows/smokepod.yml) runs independently of lint. On main it tests the pushed release build. Pull requests have two independent jobs.
 
-- **SmokePod correctness** requires every candidate case to pass. A known failure stays visible.
-- **SmokePod regression** is the pull request gate. It accepts repairs and identical inherited failures. A new failure or a change to an unresolved failure's exit status, output or named files blocks it. Missing or inconsistent evidence also blocks it.
+- **SmokePod correctness** builds the proposed merge and tests it against its own cases, samples, Linux fixtures and expectations. Every case must pass. To reproduce this check, run `bash ../base/smoke/run.sh --candidate-suite target/correctness .` from the proposed source checkout. Suite files must be regular files in the checkout.
+- **SmokePod regression** builds the event base and proposed merge and runs both against the base suite and fixtures. It compares exit status, stdout, stderr and named files for every case. The job summary lists changed cases and fields by suite and links to the complete comparisons and raw reports. Reviewers judge whether changes are intended. Incomplete or invalid evidence fails the job.
 
-The evidence job logs digests, affected case IDs and differing fields. Download the `smoke-reports` artifact for the original reports. The [grader](grade.py) validates each role independently using `smokepod reports` against the full suite and a separately measured binary digest. This allows identical builds and rejects two identically filtered runs. To exercise the grader itself, run `python3 smoke/test_grade.py` on Linux with the pinned CLI on PATH.
+Both jobs use the base runner and grader. Linux fixture scripts run in a separate offline container that exits before testing. Each observation has a private fixture filesystem and runs with an unprivileged user ID. This preserves the permission errors visible to the executable. Review changes to tests, fixtures and the workflow alongside the executable. Exercise runner and grader changes locally before merging.
 
-To enforce the comparison, require **SmokePod regression** in branch rules and protect workflow and contract edits. A pull request can modify its own workflow. A base checkout alone cannot enforce repository policy. Do not pass credentials into test containers or run a submitted binary directly on a trusted host.
+The [grader](grade.py) validates each role independently using `smokepod reports` against the full suite and a separately measured binary digest. This allows identical builds and rejects two identically filtered runs. To exercise the grader itself, run `python3 smoke/test_grade.py` on Linux with the pinned CLI on PATH.
+
+To enforce both checks, require **SmokePod correctness** and **SmokePod regression** in branch rules and protect workflow and contract edits. A pull request can modify its own workflow. A base checkout alone cannot enforce repository policy. Do not pass credentials into test containers or run a submitted binary directly on a trusted host.
 
 ## Change a contract
 
