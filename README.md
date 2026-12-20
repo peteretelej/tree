@@ -108,6 +108,13 @@ rustup default stable
 ./tree --help
 ```
 
+`--exclude` (`-I`) matches names at any depth. Use `/` to match a path relative
+to the directory being listed, including on Windows. For example,
+`tree --exclude "rust/target" project` skips `project/rust/target` and its
+contents but keeps `project/other/target`. In a path pattern, `*` matches
+within one component and `**` spans levels. The same rules apply to paths
+in a `--fromfile` listing.
+
 For example:
 
 ```sh

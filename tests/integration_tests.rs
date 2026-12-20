@@ -340,6 +340,59 @@ fn test_include_pattern_matching() {
         ".gitignore"
     ));
 }
+
+#[test]
+fn exclude_path_is_relative_to_the_listed_root() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("project");
+    for (dir, file) in [
+        ("rust/target", "excluded"),
+        ("other/target", "visible"),
+        ("nested/rust/target", "deeper"),
+    ] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join(file), "").unwrap();
+    }
+
+    cmd()
+        .args(["-i", "--exclude", "rust/target"])
+        .arg(root)
+        .assert()
+        .success()
+        .stdout(
+            "project\nnested\nrust\ntarget\ndeeper\nother\ntarget\nvisible\nrust\n\n6 directories, 2 files\n",
+        );
+}
+
+#[test]
+fn exclude_recursive_glob_matches_zero_or_more_levels_under_the_named_root() {
+    cmd()
+        .args(["--fromfile", "-i", "-f", "--noreport"])
+        .args(["-I", "rust/**/target"])
+        .write_stdin(
+            "rust/target/drop\nrust/a/b/target/drop\nother/target/keep\nnested/rust/target/keep\n",
+        )
+        .assert()
+        .success()
+        .stdout(
+            ".\nnested\nnested/rust\nnested/rust/target\nnested/rust/target/keep\n\
+             other\nother/target\nother/target/keep\nrust\nrust/a\nrust/a/b\n",
+        );
+}
+
+#[test]
+fn fromfile_exclude_combines_paths_and_names_before_pruning() {
+    cmd()
+        .args(["--fromfile", "-i", "--prune", "-I", "rust/target|*.tmp"])
+        .args(["-I", "rust/*.log"])
+        .write_stdin(
+            "rust/target/drop\nother/target/keep\nrust/drop.log\nrust/src/keep.log\nrust/cache/drop.tmp\n",
+        )
+        .assert()
+        .success()
+        .stdout(".\nother\ntarget\nkeep\nrust\nsrc\nkeep.log\n\n4 directories, 2 files\n");
+}
+
 #[test]
 fn test_exclude_pattern_matching() {
     let temp_dir = create_test_structure();
