@@ -155,6 +155,12 @@ fn main() {
 
 The library now also provides `list_directory_as_string` function that returns the tree output as a `String` instead of writing to stdout, useful when you need to capture the output for further processing.
 
+When upgrading from 1.3 to 1.4, check patterns passed to `run_with_args`.
+It now uses the command-line pattern syntax. In 1.3, passing `"-P", "a|b"`
+matched the literal filename `a|b`. In 1.4 it matches either `a` or `b`.
+Pass `"-P", "a[|]b"` to match the literal name. If you set `Cli.pattern`
+and call `cli_to_options`, `"a|b"` still matches the literal name.
+
 Using the `bytes_to_human_readable` function to print human readable file sizes
 
 ```rust
