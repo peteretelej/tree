@@ -121,18 +121,18 @@ fn apply(options: &mut TreeOptions, flag: &str) {
             options.no_color = true;
         }
         "-P adir" | "--matchdirs -P adir" => {
-            options.pattern_glob = vec![Pattern::new("adir").unwrap()];
+            options.pattern_glob = Some(Pattern::new("adir").unwrap());
             options.match_dirs = flag.starts_with("--matchdirs");
         }
         "-s" => options.print_size = true,
         "-C" => options.color = true,
         "--icons" => options.icons = true,
         "--filelimit 3" => options.file_limit = Some(3),
-        "-P *.rs" => options.pattern_glob = vec![Pattern::new("*.rs").unwrap()],
+        "-P *.rs" => options.pattern_glob = Some(Pattern::new("*.rs").unwrap()),
         "-I *.log" => options.exclude_patterns = vec![Pattern::new("*.log").unwrap()],
         "--prune -P *.rs" => {
             options.prune = true;
-            options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+            options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
         }
         other => panic!("harness has no mapping for flag {other:?}"),
     }

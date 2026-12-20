@@ -44,7 +44,7 @@ fn test_tree_options_construction() {
     assert!(!options.no_indent);
     assert!(options.print_size);
     assert!(!options.human_readable);
-    assert!(!options.pattern_glob.is_empty());
+    assert!(options.pattern_glob.is_some());
     assert!(!options.exclude_patterns.is_empty());
     assert!(!options.color);
     assert!(options.no_color);
@@ -69,7 +69,7 @@ fn test_tree_options_defaults() {
     assert!(!options.all_files);
     assert_eq!(options.level, None);
     assert!(!options.full_path);
-    assert!(options.pattern_glob.is_empty());
+    assert!(options.pattern_glob.is_none());
     assert!(options.exclude_patterns.is_empty());
     assert_eq!(options.output_file, None);
     assert_eq!(options.file_limit, None);
@@ -105,14 +105,19 @@ fn test_conflicting_options() {
     let cli = Cli::try_parse_from(["tree", "-C", "-n", "-s", "-H", "-d", "-P", "*.rs"]).unwrap();
     let opts = cli_to_options(&cli).unwrap();
     assert!(opts.color && opts.no_color && opts.print_size && opts.human_readable && opts.dir_only);
-    assert!(opts.pattern_glob[0].matches("lib.rs"));
+    assert!(opts.pattern_glob.unwrap().matches("lib.rs"));
 }
 
 #[test]
 fn invalid_patterns_name_the_flag() {
     for flag in ["-P", "-I"] {
         let cli = Cli::try_parse_from(["tree", flag, "["]).unwrap();
-        let error = cli_to_options(&cli).err().unwrap();
+        assert_eq!(
+            cli_to_options(&cli).err().unwrap(),
+            Pattern::new("[").unwrap_err().to_string()
+        );
+        let args = ["tree", flag, "["].map(String::from).to_vec();
+        let error = run_with_args(args).unwrap_err().to_string();
         assert!(error.contains(flag) && error.contains('['));
     }
 }

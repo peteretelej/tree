@@ -17,7 +17,7 @@ fn create_basic_options() -> TreeOptions {
         no_indent: false,
         print_size: false,
         human_readable: false,
-        pattern_glob: vec![],
+        pattern_glob: None,
         exclude_patterns: vec![],
         color: false,
         no_color: false,
@@ -35,7 +35,6 @@ fn create_basic_options() -> TreeOptions {
         icons: false,
         prune: false,
         match_dirs: false,
-        gitignore: false,
     }
 }
 
@@ -89,10 +88,10 @@ fn test_list_directory_with_patterns() {
     let temp_dir = create_test_dir();
 
     let mut options = create_basic_options();
-    options.pattern_glob = vec![Pattern::new("*.md").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.md").unwrap());
     assert!(list_directory(temp_dir.path(), &options).is_ok());
 
-    options.pattern_glob = vec![];
+    options.pattern_glob = None;
     options.exclude_patterns = vec![Pattern::new("*.rs").unwrap()];
     assert!(list_directory(temp_dir.path(), &options).is_ok());
 }

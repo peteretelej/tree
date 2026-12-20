@@ -7,6 +7,15 @@ use std::io::Write;
 use std::path::PathBuf;
 use tempfile::{tempdir, NamedTempFile};
 
+fn list_with_ignore(
+    path: impl AsRef<std::path::Path>,
+    options: &TreeOptions,
+) -> std::io::Result<String> {
+    let mut listing = rust_tree::rust_tree::options::ListingOptions::new(options);
+    listing.gitignore = true;
+    listing.list_directory_as_string(path)
+}
+
 // Helper function to create a temporary directory structure for testing
 fn create_test_directory() -> tempfile::TempDir {
     let temp_dir = tempdir().unwrap();
@@ -39,7 +48,7 @@ fn create_default_options() -> TreeOptions {
         no_indent: false,
         print_size: false,
         human_readable: false,
-        pattern_glob: vec![],
+        pattern_glob: None,
         exclude_patterns: vec![],
         color: false,
         no_color: false,
@@ -57,7 +66,98 @@ fn create_default_options() -> TreeOptions {
         icons: false,
         prune: false,
         match_dirs: false,
-        gitignore: false,
+    }
+}
+
+#[test]
+fn subtree_call_preserves_caller_limits_indentation_and_counters() {
+    use rust_tree::rust_tree::{icons::IconManager, traversal::traverse_directory};
+
+    let root = tempdir().unwrap();
+    let selected = root.path().join("selected");
+    fs::create_dir_all(selected.join("child")).unwrap();
+    fs::write(selected.join("child/hidden-by-limit"), "").unwrap();
+    fs::write(selected.join("other.txt"), "").unwrap();
+    let options = TreeOptions {
+        ascii: true,
+        level: Some(1),
+        file_limit: Some(0),
+        pattern_glob: Some(Pattern::new("selected").unwrap()),
+        match_dirs: true,
+        ..Default::default()
+    };
+    let mut bytes = Vec::new();
+    let mut stats = (7, 11);
+    assert!(traverse_directory(
+        &mut bytes,
+        root.path(),
+        &selected,
+        &options,
+        1,
+        &mut stats,
+        &[false, true],
+        &IconManager::new()
+    )
+    .unwrap());
+    assert_eq!(stats, (8, 12));
+    assert_eq!(bytes, b"|       |-- child\n|       `-- other.txt\n");
+}
+
+#[test]
+fn failed_write_preserves_the_count_before_a_pruned_subtree() {
+    use rust_tree::rust_tree::{icons::IconManager, traversal::traverse_directory};
+
+    let root = tempdir().unwrap();
+    fs::create_dir(root.path().join("nested")).unwrap();
+    fs::write(root.path().join("a.rs"), "").unwrap();
+    fs::write(root.path().join("nested/b.rs"), "").unwrap();
+    let options = TreeOptions {
+        no_indent: true,
+        pattern_glob: Some(Pattern::new("*.rs").unwrap()),
+        prune: true,
+        ..Default::default()
+    };
+    let mut bytes = [0; 14];
+    let mut stats = (7, 11);
+    let error = traverse_directory(
+        &mut bytes.as_mut_slice(),
+        root.path(),
+        root.path(),
+        &options,
+        0,
+        &mut stats,
+        &[],
+        &IconManager::new(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+    assert_eq!(&bytes, b"a.rs\nnested\nb.");
+    assert_eq!(stats, (7, 12));
+}
+
+#[test]
+fn additional_patterns_extend_the_base_pattern_in_both_renderers() {
+    let root = tempdir().unwrap();
+    let names = ["a.rs", "b.md", "hidden.txt"];
+    for name in names {
+        fs::write(root.path().join(name), "").unwrap();
+    }
+    let mut input = NamedTempFile::new().unwrap();
+    writeln!(input, "{}", names.join("\n")).unwrap();
+    let extra = [Pattern::new("*.md").unwrap()];
+    for (path, from_file) in [(root.path(), false), (input.path(), true)] {
+        let base = TreeOptions {
+            from_file,
+            pattern_glob: Some(Pattern::new("*.rs").unwrap()),
+            ..Default::default()
+        };
+        let mut listing = rust_tree::ListingOptions::new(&base);
+        listing.additional_patterns = &extra;
+        listing.highlight = true;
+        let text = listing.list_directory_as_string(path).unwrap();
+        assert!(text.contains("\x1b[4ma.rs\x1b[0m"));
+        assert!(text.contains("\x1b[4mb.md\x1b[0m"));
+        assert!(!text.contains("hidden.txt"));
     }
 }
 
@@ -86,7 +186,7 @@ fn test_list_directory_with_all_files() {
 fn test_list_directory_with_pattern() {
     let temp_dir = create_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
 
     // Test that pattern filtering works without error
     let result = list_directory(temp_dir.path(), &options);
@@ -370,7 +470,7 @@ fn test_multiple_pattern_combinations() {
 
     for pattern_str in patterns {
         let mut options = create_default_options();
-        options.pattern_glob = vec![Pattern::new(pattern_str).unwrap()];
+        options.pattern_glob = Some(Pattern::new(pattern_str).unwrap());
         options.all_files = true; // Include hidden files for .* pattern
 
         let result = list_directory(temp_dir.path(), &options);
@@ -637,7 +737,7 @@ fn create_prune_test_directory() -> tempfile::TempDir {
 fn test_prune_with_pattern() {
     let temp_dir = create_prune_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.txt").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.txt").unwrap());
     options.prune = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -716,7 +816,7 @@ fn test_prune_nested_directories() {
     fs::create_dir(temp_path.join("empty")).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.txt").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.txt").unwrap());
     options.prune = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -776,7 +876,7 @@ fn create_matchdirs_test_directory() -> tempfile::TempDir {
 fn test_matchdirs_depth1_contents_shown() {
     let temp_dir = create_matchdirs_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -796,7 +896,7 @@ fn test_matchdirs_depth1_contents_shown() {
 fn test_matchdirs_depth2_contents_not_shown() {
     let temp_dir = create_matchdirs_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -824,7 +924,7 @@ fn test_matchdirs_depth2_contents_not_shown() {
 fn test_matchdirs_nested_match_shows_children() {
     let temp_dir = create_matchdirs_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -844,7 +944,7 @@ fn test_matchdirs_nested_match_shows_children() {
 fn test_matchdirs_all_directories_shown() {
     let temp_dir = create_matchdirs_test_directory();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -870,7 +970,7 @@ fn test_matchdirs_with_prune_keeps_matched_empty() {
     fs::write(temp_path.join("other").join("file.rs"), "x").unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
     options.prune = true;
 
@@ -901,7 +1001,7 @@ fn test_matchdirs_fromfile_depth1_contents_shown() {
     fs::write(&listing_file, content).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
     options.from_file = true;
 
@@ -927,7 +1027,7 @@ fn test_matchdirs_fromfile_nested_match_shows_children() {
     fs::write(&listing_file, content).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
     options.from_file = true;
 
@@ -958,7 +1058,7 @@ fn test_matchdirs_fromfile_prune_keeps_matched() {
     fs::write(&listing_file, content).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("fzf*").unwrap()];
+    options.pattern_glob = Some(Pattern::new("fzf*").unwrap());
     options.match_dirs = true;
     options.prune = true;
     options.from_file = true;
@@ -993,7 +1093,7 @@ fn test_matchdirs_depth1_dir_shows_children() {
     .unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -1023,7 +1123,7 @@ fn test_matchdirs_depth2_dir_shows_children() {
     .unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -1053,7 +1153,7 @@ fn test_matchdirs_nested_matched_dirs() {
     .unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -1083,7 +1183,7 @@ fn test_matchdirs_no_cascade() {
     .unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -1109,7 +1209,7 @@ fn test_prune_correct_last_connector() {
     fs::write(temp_path.join("keep").join("match.rs"), "x").unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
     options.prune = true;
 
     let result = list_directory_as_string(temp_dir.path(), &options);
@@ -1159,12 +1259,12 @@ fn test_dir_only_prune_no_op() {
 
     let mut options_no_prune = create_default_options();
     options_no_prune.dir_only = true;
-    options_no_prune.pattern_glob = vec![Pattern::new("match*").unwrap()];
+    options_no_prune.pattern_glob = Some(Pattern::new("match*").unwrap());
     options_no_prune.match_dirs = true;
 
     let mut options_prune = create_default_options();
     options_prune.dir_only = true;
-    options_prune.pattern_glob = vec![Pattern::new("match*").unwrap()];
+    options_prune.pattern_glob = Some(Pattern::new("match*").unwrap());
     options_prune.match_dirs = true;
     options_prune.prune = true;
 
@@ -1186,7 +1286,7 @@ fn test_matchdirs_fromfile_depth1_shows_children() {
     fs::write(&listing_file, content).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
     options.from_file = true;
 
@@ -1209,7 +1309,7 @@ fn test_matchdirs_fromfile_no_cascade() {
     fs::write(&listing_file, content).unwrap();
 
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*_mod").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*_mod").unwrap());
     options.match_dirs = true;
     options.from_file = true;
 
@@ -1517,7 +1617,7 @@ fn test_virtual_tree_exclude_pattern() {
 fn test_virtual_tree_pattern_prune() {
     let (_td, listing_file) = fromfile_listing();
     let mut options = fromfile_options();
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
     options.prune = true;
 
     let output = list_directory_as_string(&listing_file, &options).unwrap();
@@ -1648,7 +1748,7 @@ fn deep_pruning_keeps_only_the_final_matching_branch() {
     let mut listing = NamedTempFile::new().unwrap();
     writeln!(listing, "{}keep.rs\nz/drop.log", "d/".repeat(25)).unwrap();
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
     options.prune = true;
     options.file_limit = Some(u64::MAX);
     let live = list_directory_as_string(root.path(), &options).unwrap();
@@ -1686,8 +1786,7 @@ fn prune_respects_ignore_only_filter() {
     fs::write(root.path().join(".gitignore"), "*.log").unwrap();
     let mut options = create_default_options();
     options.prune = true;
-    options.gitignore = true;
-    let output = list_directory_as_string(root.path(), &options).unwrap();
+    let output = list_with_ignore(root.path(), &options).unwrap();
     assert!(!output.contains("empty"));
     assert!(output.contains("0 directories, 0 files"));
 }
@@ -1706,7 +1805,7 @@ fn symlinked_directory_is_a_filter_leaf_but_counts_as_directory() {
     assert!(output.contains("link"));
     assert!(output.contains("2 directories"));
     options.dir_only = false;
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
     options.prune = true;
     let output = list_directory_as_string(path, &options).unwrap();
     assert!(!output.contains("link"));
@@ -1746,10 +1845,9 @@ fn raw_filename_globs_distinguish_literal_replacement_characters() {
     fs::write(root.path().join(".gitignore"), "*.log\n").unwrap();
 
     let mut options = create_default_options();
-    options.gitignore = true;
     options.print_size = true;
-    options.pattern_glob = vec![Pattern::new("*.log").unwrap()];
-    let list = |options: &TreeOptions| list_directory_as_string(root.path(), options).unwrap();
+    options.pattern_glob = Some(Pattern::new("*.log").unwrap());
+    let list = |options: &TreeOptions| list_with_ignore(root.path(), options).unwrap();
     assert!(!list(&options).contains(".log"));
 
     fs::write(sub.join(".gitignore"), "!/�.log\n").unwrap();
@@ -1763,14 +1861,14 @@ fn raw_filename_globs_distinguish_literal_replacement_characters() {
     assert!(!output.contains("7B]"));
     options.exclude_patterns = vec![Pattern::new("�.log").unwrap()];
     assert!(list(&options).contains("3B]"));
-    options.pattern_glob = vec![Pattern::new("�.log").unwrap()];
+    options.pattern_glob = Some(Pattern::new("�.log").unwrap());
     assert!(!list(&options).contains(".log"));
 }
 
 fn assert_filtered_filenames(root: &std::path::Path, visible: &str) {
     let hidden = format!(".{visible}");
     let mut options = create_default_options();
-    options.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
+    options.pattern_glob = Some(Pattern::new("*.rs").unwrap());
     let output = list_directory_as_string(root, &options).unwrap();
     assert!(output.contains(visible));
     assert!(!output.contains(&hidden));
@@ -1813,16 +1911,15 @@ fn file_limit_counts_ignore_files_before_nested_filtering() {
     fs::write(child.join("keep.rs"), "").unwrap();
     for prune in [false, true] {
         let mut options = create_default_options();
-        options.gitignore = true;
         options.prune = prune;
         options.file_limit = Some(2);
-        let skipped = list_directory_as_string(dir.path(), &options).unwrap();
+        let skipped = list_with_ignore(dir.path(), &options).unwrap();
         assert!(!skipped.contains("keep.rs"));
         assert!(!skipped.contains("drop.rs"));
         assert_eq!(skipped.contains("nested"), !prune);
 
         options.file_limit = Some(3);
-        let shown = list_directory_as_string(dir.path(), &options).unwrap();
+        let shown = list_with_ignore(dir.path(), &options).unwrap();
         assert!(shown.contains("keep.rs"));
         assert!(!shown.contains("drop.rs"));
     }
