@@ -16,10 +16,12 @@ permissions:
 
 concurrency:
   group: virustotal-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   monitor:
+    # Leave time to invalidate a previous report if the scan times out.
+    timeout-minutes: 340
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -28,6 +30,8 @@ jobs:
 
     steps:
       - name: Validate release
+        id: validate
+        timeout-minutes: 5
         env:
           RELEASE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
@@ -39,14 +43,16 @@ jobs:
             echo "Invalid release tag: $RELEASE_TAG"
             exit 1
           fi
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+
+      - name: Download release executables
+        id: download
+        timeout-minutes: 15
+        run: |
           if [[ -z "$VT_API_KEY" ]]; then
             echo "The VT_API_KEY repository secret is not configured."
             exit 1
           fi
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
-
-      - name: Download release executables
-        run: |
           mkdir -p release-assets scan-targets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
 
@@ -71,11 +77,14 @@ jobs:
 
       - name: Submit and monitor executables
         id: scan
+        timeout-minutes: 300
         shell: bash
         run: |
           python <<'PY'
           import hashlib
+          import http.client
           import json
+          import re
           import os
           import random
           import time
@@ -92,6 +101,23 @@ jobs:
           api_key = os.environ["VT_API_KEY"]
           last_request_at = 0.0
 
+          class NoRedirects(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirects)
+
+          class ScanError(RuntimeError):
+              """Only include messages safe for the step summary."""
+
+          def is_pending(error):
+              try:
+                  payload = json.load(error)
+              except (ValueError, RecursionError, OSError, http.client.HTTPException):
+                  return False
+              detail = payload.get("error") if isinstance(payload, dict) else None
+              return isinstance(detail, dict) and detail.get("code") == "NotAvailableYet"
+
           def request(method, url, *, body=None, content_type=None):
               global last_request_at
               for attempt in range(MAX_RETRIES + 1):
@@ -102,29 +128,26 @@ jobs:
                   if content_type:
                       headers["content-type"] = content_type
                   req = urllib.request.Request(url, data=body, headers=headers, method=method)
+                  delay = min(120, 2 ** attempt * 5)
+                  last_request_at = time.monotonic()
                   try:
-                      last_request_at = time.monotonic()
-                      with urllib.request.urlopen(req, timeout=90) as response:
+                      with opener.open(req, timeout=90) as response:
                           return json.load(response)
                   except urllib.error.HTTPError as error:
-                      error_body = error.read().decode("utf-8", errors="replace")
-                      try:
-                          error_code = json.loads(error_body).get("error", {}).get("code")
-                      except json.JSONDecodeError:
-                          error_code = None
-                      retryable = error.code in RETRYABLE_HTTP or error_code == "NotAvailableYet"
-                      if not retryable or attempt == MAX_RETRIES:
-                          raise RuntimeError(
-                              f"VirusTotal returned HTTP {error.code}: {error_body[:500]}"
-                          ) from error
-                      retry_after = error.headers.get("Retry-After")
-                      delay = float(retry_after) if retry_after and retry_after.isdigit() else min(120, 2 ** attempt * 5)
-                  except (TimeoutError, urllib.error.URLError) as error:
+                      with error:
+                          if 300 <= error.code < 400:
+                              raise ScanError("VirusTotal redirect refused")
+                          if attempt == MAX_RETRIES or (
+                              error.code not in RETRYABLE_HTTP and not is_pending(error)
+                          ):
+                              raise ScanError(f"VirusTotal returned HTTP {error.code}")
+                          retry_after = error.headers.get("Retry-After")
+                          if retry_after and retry_after.isdigit():
+                              delay = min(120, float(retry_after))
+                  except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError):
                       if attempt == MAX_RETRIES:
-                          raise RuntimeError(f"VirusTotal request failed: {error}") from error
-                      delay = min(120, 2 ** attempt * 5)
+                          raise
                   time.sleep(delay + random.uniform(0, 2))
-              raise RuntimeError("VirusTotal retry loop ended unexpectedly")
 
           def upload(path):
               boundary = uuid.uuid4().hex
@@ -149,13 +172,13 @@ jobs:
                   attributes = response["data"]["attributes"]
                   if attributes["status"] == "completed":
                       return attributes
-              raise RuntimeError("VirusTotal analysis did not complete within 30 minutes")
+              raise ScanError("VirusTotal analysis did not complete within 30 minutes")
 
           def escape(value):
-              return str(value).replace("|", "\\|").replace("\n", " ")
+              return re.sub(r"[^A-Za-z0-9 .(),:_-]", " ", str(value))
 
           results = []
-          detections = 0
+          detections = []
           errors = 0
 
           for path in sorted(Path("scan-targets").glob("tree-*")):
@@ -166,72 +189,112 @@ jobs:
                   stats = analysis["stats"]
                   malicious = int(stats.get("malicious", 0))
                   suspicious = int(stats.get("suspicious", 0))
+                  detected = bool(malicious or suspicious)
                   verdict = "clean"
-                  if malicious or suspicious:
+                  if detected:
                       verdict = f"detected ({malicious} malicious, {suspicious} suspicious)"
-                      detections += 1
+                  elif not (int(stats.get("undetected", 0)) > 0 or int(stats.get("harmless", 0)) > 0):
+                      verdict = "inconclusive"
+                      errors += 1
                   engines = sorted(
                       result["engine_name"]
                       for result in analysis.get("results", {}).values()
                       if result.get("category") in {"malicious", "suspicious"}
                   )
-                  results.append((path.name, sha256, verdict, report_url, ", ".join(engines)))
+                  row = (path.name, sha256, verdict, report_url, ", ".join(engines))
+                  results.append(row)
+                  if detected:
+                      detections.append(row)
               except Exception as error:
                   errors += 1
-                  results.append((path.name, sha256, f"error: {error}", report_url, ""))
+                  reason = str(error) if isinstance(error, ScanError) else type(error).__name__
+                  results.append((path.name, sha256, f"error: {reason}", report_url, ""))
 
-          lines = [
-              "<!-- virustotal-monitoring:start -->",
-              "## VirusTotal monitoring",
-              "",
+          def report(rows, notice):
+              lines = [
+                  "<!-- virustotal-monitoring:start -->",
+                  "## VirusTotal monitoring",
+                  "",
+                  notice,
+                  "",
+                  "| Executable | SHA-256 | Result | Report |",
+                  "|---|---|---|---|",
+              ]
+              for name, sha256, verdict, report_url, engines in rows:
+                  result_text = escape(verdict)
+                  if engines:
+                      result_text += f" - {escape(engines)}"
+                  lines.append(f"| `{escape(name)}` | `{sha256}` | {result_text} | [View]({report_url}) |")
+              lines += ["", "<!-- virustotal-monitoring:end -->", ""]
+              return "\n".join(lines)
+
+          markdown = report(
+              results,
               "VirusTotal is an independent, non-blocking monitor. A clean result is not a guarantee that a file is safe.",
-              "",
-              "| Executable | SHA-256 | Result | Report |",
-              "|---|---|---|---|",
-          ]
-          for name, sha256, verdict, report_url, engines in results:
-              result_text = escape(verdict)
-              if engines:
-                  result_text += f" — {escape(engines)}"
-              lines.append(f"| `{escape(name)}` | `{sha256}` | {result_text} | [View]({report_url}) |")
-          lines += ["", "<!-- virustotal-monitoring:end -->", ""]
-          markdown = "\n".join(lines)
-          Path("virustotal-results.md").write_text(markdown, encoding="utf-8")
+          )
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               summary.write(markdown)
+          if errors:
+              markdown = report(detections, "VirusTotal monitoring was incomplete. Only detections are shown.")
+          Path("virustotal-results.md").write_text(markdown, encoding="utf-8")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"detections={detections}\n")
+              output.write(f"detections={len(detections)}\n")
               output.write(f"errors={errors}\n")
           PY
 
       - name: Update release notes
-        if: always() && steps.scan.outcome == 'success'
+        timeout-minutes: 10
+        if: >-
+          ${{ !cancelled() && steps.validate.outcome == 'success' &&
+          (steps.download.outcome == 'failure' || steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        env:
+          REPORT_READY: >-
+            ${{ steps.scan.outcome == 'success' && steps.scan.outputs.errors != '' && steps.scan.outputs.detections != '' &&
+            (steps.scan.outputs.errors == '0' || steps.scan.outputs.detections > 0) }}
         run: |
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release-body.md
           python <<'PY'
+          import json
+          import os
+          import subprocess
           from pathlib import Path
 
           start = "<!-- virustotal-monitoring:start -->"
           end = "<!-- virustotal-monitoring:end -->"
-          body = Path("release-body.md").read_text(encoding="utf-8")
-          results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
-          if start in body and end in body:
+          release = [os.environ["RELEASE_TAG"], "--repo", os.environ["GITHUB_REPOSITORY"]]
+          metadata = subprocess.check_output(["gh", "release", "view", *release, "--json", "body"])
+          body = json.loads(metadata)["body"] or ""
+          report_ready = os.environ["REPORT_READY"] == "true"
+          if report_ready:
+              results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
+          else:
+              results = f"{start}\n## VirusTotal monitoring\n\nVirusTotal monitoring was incomplete.\n{end}"
+
+          updated = body
+          if start in body or end in body:
+              if body.count(start) != 1 or body.count(end) != 1 or body.index(start) > body.index(end):
+                  raise RuntimeError("Invalid monitoring markers in release notes")
               before, remainder = body.split(start, 1)
               _, after = remainder.split(end, 1)
-              body = before.rstrip() + "\n\n" + results + after
-          else:
-              body = body.rstrip() + "\n\n" + results + "\n"
-          Path("updated-release-body.md").write_text(body, encoding="utf-8")
+              updated = before + results + after
+          elif report_ready:
+              updated = body.rstrip() + "\n\n" + results + "\n"
+          if updated != body:
+              subprocess.run(
+                  ["gh", "release", "edit", *release, "--notes-file", "-"],
+                  input=updated.encode("utf-8"),
+                  check=True,
+              )
           PY
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file updated-release-body.md
 
       - name: Set monitoring status
         if: always()
+        timeout-minutes: 1
         env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
           DETECTIONS: ${{ steps.scan.outputs.detections }}
           ERRORS: ${{ steps.scan.outputs.errors }}
         run: |
-          if [[ "${ERRORS:-1}" != "0" ]]; then
+          if [[ "$SCAN_OUTCOME" != "success" || "${ERRORS:-1}" != "0" ]]; then
             echo "VirusTotal monitoring was incomplete."
             exit 1
           fi
