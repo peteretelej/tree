@@ -18,7 +18,7 @@ use crate::rust_tree::fromfile::{
     build_virtual_tree, parse_file_listing, read_file_listing, FileEntry, VirtualTree,
 };
 use crate::rust_tree::gitignore::{glob_text, GitignoreRules};
-use crate::rust_tree::options::TreeOptions;
+use crate::rust_tree::options::{ListingOptions, TreeOptions};
 use crate::rust_tree::utils::bytes_to_human_readable;
 
 fn format_date(time: SystemTime) -> String {
@@ -100,25 +100,27 @@ fn is_excluded(options: &TreeOptions, name: &str, relative_path: &Path) -> bool 
 
 fn read_entry(
     entry: &fs::DirEntry,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     parent_matched: bool,
     rules: &GitignoreRules,
     root: &Path,
     lookup_type: impl FnOnce(&fs::DirEntry) -> io::Result<fs::FileType>,
 ) -> io::Result<Option<EntryInfo>> {
     let name = entry.file_name();
-    if !options.all_files && name.as_encoded_bytes().starts_with(b".") {
+    if !options.base.all_files && name.as_encoded_bytes().starts_with(b".") {
         return Ok(None);
     }
     let name = glob_text(&name);
     let path = entry.path();
     let relative_path = || path.strip_prefix(root).unwrap_or(&path);
-    if !options.exclude_patterns.is_empty() && is_excluded(options, &name, relative_path()) {
+    if !options.base.exclude_patterns.is_empty()
+        && is_excluded(options.base, &name, relative_path())
+    {
         return Ok(None);
     }
     let file_type = match lookup_type(entry) {
         Ok(file_type) => file_type,
-        Err(error) if options.dir_only || !rules.is_empty() => {
+        Err(error) if options.base.dir_only || !rules.is_empty() => {
             eprintln!("Warning: Could not get file type for {path:?}: {error}");
             return Ok(None);
         }
@@ -129,18 +131,18 @@ fn read_entry(
     }
     if !file_type.is_dir()
         && !parent_matched
-        && !options.pattern_glob.is_empty()
-        && !options.pattern_glob.iter().any(|p| p.matches(&name))
+        && options.has_includes()
+        && !options.matches_include(&name)
     {
         return Ok(None);
     }
     let targets_dir = file_type.is_dir() || (file_type.is_symlink() && path.is_dir());
-    if options.dir_only && !targets_dir {
+    if options.base.dir_only && !targets_dir {
         return Ok(None);
     }
     let metadata = entry.metadata()?;
     #[cfg(windows)]
-    if !options.all_files {
+    if !options.base.all_files {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
         if metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
@@ -157,19 +159,18 @@ fn read_entry(
 
 struct Names<'a> {
     icons: Option<&'a IconManager>,
-    highlight: bool,
 }
 
 impl Names<'_> {
     fn render(
         &self,
-        options: &TreeOptions,
+        options: &ListingOptions<'_>,
         path: &Path,
         filename: &std::ffi::OsStr,
         targets_dir: bool,
         file_type: Option<fs::FileType>,
     ) -> String {
-        let text = if options.full_path {
+        let text = if options.base.full_path {
             path.as_os_str()
         } else {
             filename
@@ -181,20 +182,20 @@ impl Names<'_> {
         } else {
             text.into_owned()
         };
-        if options.no_color {
+        if options.base.no_color {
             return display;
         }
         let is_dir = file_type.map_or(targets_dir, |ft| ft.is_dir());
-        let style = if options.color {
+        let style = if options.base.color {
             name_style(path, is_dir, file_type)
         } else {
             ansi_term::Style::new()
         };
-        let underline = self.highlight && (!is_dir || options.match_dirs) && {
+        let underline = options.highlight && (!is_dir || options.base.match_dirs) && {
             let name = glob_text(filename);
-            options.pattern_glob.iter().any(|p| p.matches(&name))
+            options.matches_include(&name)
         };
-        if underline && (self.icons.is_some() || options.full_path) {
+        if underline && (self.icons.is_some() || options.base.full_path) {
             let name = filename.to_string_lossy();
             if let Some(prefix) = display
                 .strip_suffix(name.as_ref())
@@ -219,11 +220,12 @@ impl Names<'_> {
 
 fn format_entry_line(
     info: &EntryInfo,
-    options: &TreeOptions,
+    listing: &ListingOptions<'_>,
     indent_state: &[bool],
     is_last: bool,
     names: &Names,
 ) -> std::io::Result<String> {
+    let options = listing.base;
     let path = &info.path;
     let mut line = String::new();
     let metadata = &info.metadata;
@@ -271,7 +273,7 @@ fn format_entry_line(
     line.push_str(line_prefix);
 
     line.push_str(&names.render(
-        options,
+        listing,
         path,
         path.file_name().unwrap_or_default(),
         info.targets_dir,
@@ -341,29 +343,19 @@ fn format_entry_line(
     Ok(line)
 }
 
-fn has_pattern_filter(options: &TreeOptions) -> bool {
-    // since we look for a valid pattern or no empty exclude pattern
-    // ie evals to true of either inclusion or exclusion pattern is applied
-    //  options.pattern_glob.is_some() || !options.exclude_patterns.is_empty()
-    !options.pattern_glob.is_empty() || !options.exclude_patterns.is_empty()
+fn has_pattern_filter(options: &ListingOptions<'_>) -> bool {
+    options.has_includes() || !options.base.exclude_patterns.is_empty()
 }
 
-fn dir_matches_pattern(path: &Path, options: &TreeOptions) -> bool {
-    if !options.match_dirs {
-        return false;
-    }
-
-    let name = match path.file_name().map(glob_text) {
-        Some(n) => n,
-        None => return false,
-    };
-
-    options
-        .pattern_glob
-        .iter()
-        .any(|pattern| pattern.matches(&name))
+fn dir_matches_pattern(path: &Path, options: &ListingOptions<'_>) -> bool {
+    options.base.match_dirs
+        && path
+            .file_name()
+            .is_some_and(|name| options.matches_include(&glob_text(name)))
 }
 
+/// Append the children of an already selected directory. A true indent entry
+/// marks a last ancestor. Limits govern descent from the supplied depth.
 #[allow(clippy::too_many_arguments)]
 pub fn traverse_directory<P: AsRef<Path>, W: Write>(
     writer: &mut W,
@@ -374,63 +366,57 @@ pub fn traverse_directory<P: AsRef<Path>, W: Write>(
     stats: &mut (u64, u64),
     indent_state: &[bool],
     icon_manager: &IconManager,
-    parent_matched: bool,
-    gitignore_rules: &GitignoreRules,
 ) -> std::io::Result<bool> {
+    let listing = ListingOptions::new(options);
     let walk = Walk {
         root: root_path.as_ref(),
-        options,
+        options: &listing,
         names: Names {
             icons: options.icons.then_some(icon_manager),
-            highlight: false,
         },
     };
+    let reader = fs::read_dir(current_path).map_err(|error| {
+        eprintln!("Error reading directory {current_path:?}: {error}");
+        error
+    })?;
     walk.run(
         writer,
-        current_path,
+        raw_entries(reader, current_path, None),
         depth,
         stats,
         indent_state,
-        parent_matched,
-        gitignore_rules,
+        depth > 0 && dir_matches_pattern(current_path, &listing),
+        &GitignoreRules::new(),
     )
+}
+
+fn raw_entries(reader: fs::ReadDir, path: &Path, file_limit: Option<u64>) -> Vec<fs::DirEntry> {
+    let mut entries = Vec::new();
+    for (index, result) in (0u64..).zip(reader) {
+        if let Err(error) = &result {
+            eprintln!("Warning: Could not read entry in {path:?}: {error}");
+        }
+        if file_limit.is_some_and(|limit| index >= limit) {
+            return Vec::new();
+        }
+        if let Ok(entry) = result {
+            entries.push(entry);
+        }
+    }
+    entries
 }
 
 struct Walk<'a> {
     root: &'a Path,
-    options: &'a TreeOptions,
+    options: &'a ListingOptions<'a>,
     names: Names<'a>,
 }
 
 impl Walk<'_> {
     fn prune(&self) -> bool {
-        self.options.prune
-            && !self.options.dir_only
+        self.options.base.prune
+            && !self.options.base.dir_only
             && (has_pattern_filter(self.options) || self.options.gitignore)
-    }
-
-    fn raw_entries(&self, path: &Path, depth: usize) -> io::Result<Vec<fs::DirEntry>> {
-        let reader = fs::read_dir(path)?;
-        if self
-            .options
-            .level
-            .is_some_and(|limit| depth >= limit as usize)
-        {
-            return Ok(Vec::new());
-        }
-        let mut entries = Vec::new();
-        for (index, result) in (0u64..).zip(reader) {
-            if let Err(error) = &result {
-                eprintln!("Warning: Could not read entry in {path:?}: {error}");
-            }
-            if depth > 0 && self.options.file_limit.is_some_and(|limit| index >= limit) {
-                return Ok(Vec::new());
-            }
-            if let Ok(entry) = result {
-                entries.push(entry);
-            }
-        }
-        Ok(entries)
     }
 
     fn prepare(
@@ -455,17 +441,17 @@ impl Walk<'_> {
             }
         }
         entries.sort_by(|a, b| {
-            if options.dirs_first && a.targets_dir != b.targets_dir {
+            if options.base.dirs_first && a.targets_dir != b.targets_dir {
                 return b.targets_dir.cmp(&a.targets_dir);
             }
             let by_name = || a.path.file_name().cmp(&b.path.file_name());
-            let order = if options.sort_by_time {
+            let order = if options.base.sort_by_time {
                 let time = |info: &EntryInfo| info.metadata.modified().unwrap_or(UNIX_EPOCH);
                 time(a).cmp(&time(b)).then_with(by_name)
             } else {
                 by_name()
             };
-            if options.reverse {
+            if options.base.reverse {
                 order.reverse()
             } else {
                 order
@@ -494,12 +480,13 @@ impl Walk<'_> {
     ) -> io::Result<(Vec<EntryInfo>, Option<GitignoreRules>)> {
         if self
             .options
+            .base
             .level
             .is_some_and(|limit| depth + 1 >= limit as usize)
         {
             return Ok((Vec::new(), None));
         }
-        let raw = self.raw_entries(path, depth + 1)?;
+        let raw = raw_entries(fs::read_dir(path)?, path, self.options.base.file_limit);
         if raw.is_empty() {
             return Ok((Vec::new(), None));
         }
@@ -521,14 +508,13 @@ impl Walk<'_> {
     fn run(
         &self,
         writer: &mut impl Write,
-        path: &Path,
+        raw: Vec<fs::DirEntry>,
         depth: usize,
         stats: &mut (u64, u64),
         indent: &[bool],
         matched: bool,
         rules: &GitignoreRules,
     ) -> io::Result<bool> {
-        let raw = self.raw_entries(path, depth)?;
         let entries = self.prepare(raw, depth, matched, rules)?;
         let found = !entries.is_empty();
         self.emit(writer, entries, depth, stats, &mut indent.to_vec(), rules)?;
@@ -549,6 +535,23 @@ impl Walk<'_> {
             let last = i + 1 == count;
             let line = format_entry_line(&info, self.options, indent, last, &self.names)?;
             writeln!(writer, "{line}")?;
+            if self.prune() && info.metadata.is_dir() {
+                // A partial write must not credit the caller with a pruned subtree.
+                let mut subtree = (1, 0);
+                indent.push(last);
+                self.emit(
+                    writer,
+                    info.children,
+                    depth + 1,
+                    &mut subtree,
+                    indent,
+                    rules,
+                )?;
+                indent.pop();
+                stats.0 += subtree.0;
+                stats.1 += subtree.1;
+                continue;
+            }
             if info.targets_dir {
                 stats.0 += 1;
             } else {
@@ -557,50 +560,30 @@ impl Walk<'_> {
             if !info.metadata.is_dir()
                 || self
                     .options
+                    .base
                     .level
                     .is_some_and(|limit| depth + 1 >= limit as usize)
             {
                 continue;
             }
             indent.push(last);
-            if self.prune() {
-                self.emit(writer, info.children, depth + 1, stats, indent, rules)?;
-            } else {
-                let (children, nested) = self.children(&info.path, depth, rules)?;
-                self.emit(
-                    writer,
-                    children,
-                    depth + 1,
-                    stats,
-                    indent,
-                    nested.as_ref().unwrap_or(rules),
-                )?;
-            }
+            let (children, nested) = self.children(&info.path, depth, rules)?;
+            self.emit(
+                writer,
+                children,
+                depth + 1,
+                stats,
+                indent,
+                nested.as_ref().unwrap_or(rules),
+            )?;
             indent.pop();
         }
         Ok(())
     }
 }
 
-pub fn list_directory<P: AsRef<Path>>(path: P, options: &TreeOptions) -> std::io::Result<()> {
-    list_with_highlight(path.as_ref(), options, false)
-}
-
-pub(super) fn list_with_highlight(
-    path: &Path,
-    options: &TreeOptions,
-    highlight: bool,
-) -> io::Result<()> {
-    let highlight = highlight && !options.pattern_glob.is_empty();
-    if options.from_file {
-        let tree = load_listing(path, options)?;
-        display_virtual_tree_with_writer(tree, options, create_writer(options)?, highlight)
-    } else {
-        if options.output_file.is_some() || options.full_path {
-            fs::read_dir(path)?;
-        }
-        list_from_filesystem_with_writer(path, options, create_writer(options)?, highlight)
-    }
+pub fn list_directory<P: AsRef<Path>>(path: P, options: &TreeOptions) -> io::Result<()> {
+    ListingOptions::new(options).list_directory(path)
 }
 
 /// Lists the directory structure and returns it as a String instead of writing to stdout.
@@ -626,7 +609,7 @@ pub(super) fn list_with_highlight(
 ///     no_indent: false,
 ///     print_size: false,
 ///     human_readable: false,
-///     pattern_glob: vec![],
+///     pattern_glob: None,
 ///     match_dirs: false,
 ///     exclude_patterns: vec![],
 ///     color: false,
@@ -644,7 +627,6 @@ pub(super) fn list_with_highlight(
 ///     from_file: false,
 ///     icons: false,
 ///     prune: false,
-///     gitignore: false,
 /// };
 /// let tree_output = list_directory_as_string(".", &options).unwrap();
 /// ```
@@ -652,20 +634,35 @@ pub fn list_directory_as_string<P: AsRef<Path>>(
     path: P,
     options: &TreeOptions,
 ) -> std::io::Result<String> {
-    let mut buffer = Vec::new();
+    ListingOptions::new(options).list_directory_as_string(path)
+}
 
-    if options.from_file {
-        display_virtual_tree_with_writer(
-            load_listing(path.as_ref(), options)?,
-            options,
-            &mut buffer,
-            false,
-        )?;
-    } else {
-        list_from_filesystem_with_writer(path.as_ref(), options, &mut buffer, false)?;
+impl ListingOptions<'_> {
+    /// Write the listing to the configured output file or stdout.
+    pub fn list_directory(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        if self.base.from_file {
+            let tree = load_listing(path, self.base)?;
+            display_virtual_tree_with_writer(tree, self, create_writer(self.base)?)
+        } else {
+            if self.base.output_file.is_some() || self.base.full_path {
+                fs::read_dir(path)?;
+            }
+            list_from_filesystem_with_writer(path, self, create_writer(self.base)?)
+        }
     }
 
-    String::from_utf8(buffer).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    /// Capture the listing as text, including any requested highlighting.
+    pub fn list_directory_as_string(&self, path: impl AsRef<Path>) -> io::Result<String> {
+        let path = path.as_ref();
+        let mut buffer = Vec::new();
+        if self.base.from_file {
+            display_virtual_tree_with_writer(load_listing(path, self.base)?, self, &mut buffer)?;
+        } else {
+            list_from_filesystem_with_writer(path, self, &mut buffer)?;
+        }
+        String::from_utf8(buffer).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
 }
 
 fn create_writer(options: &TreeOptions) -> std::io::Result<Box<dyn Write>> {
@@ -689,11 +686,10 @@ fn load_listing(input_path: &Path, options: &TreeOptions) -> io::Result<VirtualT
 
 fn list_from_filesystem_with_writer<W: Write>(
     current_path: &Path,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     mut writer: W,
-    highlight: bool,
 ) -> std::io::Result<()> {
-    let display_path = if options.full_path {
+    let display_path = if options.base.full_path {
         current_path.display().to_string()
     } else {
         current_path
@@ -707,7 +703,7 @@ fn list_from_filesystem_with_writer<W: Write>(
     let mut stats = (0, 0); // (directories, files)
 
     // Create icon manager if icons are enabled
-    let icon_manager = options.icons.then(IconManager::new);
+    let icon_manager = options.base.icons.then(IconManager::new);
 
     let gitignore_rules = if options.gitignore {
         GitignoreRules::load_for_root(current_path)
@@ -715,17 +711,22 @@ fn list_from_filesystem_with_writer<W: Write>(
         GitignoreRules::new()
     };
 
+    let reader = fs::read_dir(current_path)?;
+    let raw = if options.base.level == Some(0) {
+        Vec::new()
+    } else {
+        raw_entries(reader, current_path, None)
+    };
     Walk {
         root: current_path,
         options,
         names: Names {
             icons: icon_manager.as_ref(),
-            highlight,
         },
     }
     .run(
         &mut writer,
-        current_path,
+        raw,
         0,
         &mut stats,
         &[],
@@ -733,13 +734,13 @@ fn list_from_filesystem_with_writer<W: Write>(
         &gitignore_rules,
     )?;
 
-    if !options.no_report {
+    if !options.base.no_report {
         let dir_str = if stats.0 == 1 {
             "directory"
         } else {
             "directories"
         };
-        if options.dir_only {
+        if options.base.dir_only {
             writeln!(writer, "\n{} {}", stats.0, dir_str)?;
         } else {
             let file_str = if stats.1 == 1 { "file" } else { "files" };
@@ -757,9 +758,8 @@ fn list_from_filesystem_with_writer<W: Write>(
 
 fn display_virtual_tree_with_writer<W: Write>(
     virtual_tree: VirtualTree,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     mut writer: W,
-    highlight: bool,
 ) -> std::io::Result<()> {
     use std::collections::HashMap;
 
@@ -787,7 +787,7 @@ fn display_virtual_tree_with_writer<W: Write>(
         child_list.sort_by(|a, b| {
             // --dirs-first groups regardless of sort direction; the filesystem
             // renderer reverses within each group, so do the same here.
-            if options.dirs_first && a.is_dir != b.is_dir {
+            if options.base.dirs_first && a.is_dir != b.is_dir {
                 return if a.is_dir {
                     std::cmp::Ordering::Less
                 } else {
@@ -795,7 +795,7 @@ fn display_virtual_tree_with_writer<W: Write>(
                 };
             }
             let ordering = a.path.cmp(&b.path);
-            if options.reverse {
+            if options.base.reverse {
                 ordering.reverse()
             } else {
                 ordering
@@ -806,7 +806,7 @@ fn display_virtual_tree_with_writer<W: Write>(
     let mut stats = (0, 0); // (directories, files)
 
     // Create icon manager
-    let icon_manager = options.icons.then(IconManager::new);
+    let icon_manager = options.base.icons.then(IconManager::new);
 
     // Display tree starting from root
     if let Some(root_children) = children.get("") {
@@ -818,18 +818,17 @@ fn display_virtual_tree_with_writer<W: Write>(
             &mut stats,
             &Names {
                 icons: icon_manager.as_ref(),
-                highlight,
             },
         )?;
     }
 
-    if !options.no_report {
+    if !options.base.no_report {
         let dir_str = if stats.0 == 1 {
             "directory"
         } else {
             "directories"
         };
-        if options.dir_only {
+        if options.base.dir_only {
             writeln!(writer, "\n{} {}", stats.0, dir_str)?;
         } else {
             let file_str = if stats.1 == 1 { "file" } else { "files" };
@@ -850,10 +849,10 @@ fn display_virtual_tree_with_writer<W: Write>(
 fn virtual_children<'a, 'b>(
     entry: &FileEntry,
     all_children: &'a std::collections::HashMap<String, Vec<&'b FileEntry>>,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
 ) -> Option<&'a [&'b FileEntry]> {
     let children = all_children.get(&entry.path)?;
-    match options.file_limit {
+    match options.base.file_limit {
         Some(limit) if children.len() as u64 > limit => None,
         _ => Some(children),
     }
@@ -867,15 +866,19 @@ fn virtual_name(entry: &FileEntry) -> &str {
 fn collect_virtual_entries<'a>(
     entries: &[&'a FileEntry],
     all_children: &std::collections::HashMap<String, Vec<&'a FileEntry>>,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     depth: usize,
     matched: bool,
     visible: &mut Vec<(&'a FileEntry, usize, bool)>,
 ) -> io::Result<()> {
-    if options.level.is_some_and(|limit| depth >= limit as usize) {
+    if options
+        .base
+        .level
+        .is_some_and(|limit| depth >= limit as usize)
+    {
         return Ok(());
     }
-    let prune = options.prune && has_pattern_filter(options) && !options.dir_only;
+    let prune = options.base.prune && has_pattern_filter(options) && !options.base.dir_only;
     let mut previous: Option<usize> = None;
     for &entry in entries {
         if should_skip_virtual_entry(entry, options, matched)? {
@@ -884,9 +887,9 @@ fn collect_virtual_entries<'a>(
         let index = visible.len();
         visible.push((entry, depth, true));
         if entry.is_dir {
-            let child_matched = options.match_dirs && {
+            let child_matched = options.base.match_dirs && {
                 let filename = virtual_name(entry);
-                options.pattern_glob.iter().any(|p| p.matches(filename))
+                options.matches_include(filename)
             };
             if let Some(children) = virtual_children(entry, all_children, options) {
                 collect_virtual_entries(
@@ -914,7 +917,7 @@ fn display_virtual_entries<W: Write>(
     writer: &mut W,
     entries: &[&FileEntry],
     all_children: &std::collections::HashMap<String, Vec<&FileEntry>>,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     stats: &mut (u32, u32),
     names: &Names,
 ) -> io::Result<()> {
@@ -942,11 +945,12 @@ fn display_virtual_entry<W: Write>(
     writer: &mut W,
     entry: &FileEntry,
     size: Option<u64>,
-    options: &TreeOptions,
+    listing: &ListingOptions<'_>,
     indent_state: &[bool],
     is_last: bool,
     names: &Names,
 ) -> std::io::Result<()> {
+    let options = listing.base;
     // Build prefix
     let mut prefix = String::new();
     if !options.no_indent {
@@ -966,7 +970,7 @@ fn display_virtual_entry<W: Write>(
     }
 
     let mut display_name = names.render(
-        options,
+        listing,
         Path::new(&entry.path),
         virtual_name(entry).as_ref(),
         entry.is_dir,
@@ -996,17 +1000,17 @@ fn display_virtual_entry<W: Write>(
 
 fn should_skip_virtual_entry(
     entry: &FileEntry,
-    options: &TreeOptions,
+    options: &ListingOptions<'_>,
     parent_matched: bool,
 ) -> std::io::Result<bool> {
     let filename = virtual_name(entry);
 
     let is_hidden = filename.starts_with('.');
-    if !options.all_files && is_hidden {
+    if !options.base.all_files && is_hidden {
         return Ok(true);
     }
 
-    if is_excluded(options, filename, Path::new(&entry.path)) {
+    if is_excluded(options.base, filename, Path::new(&entry.path)) {
         return Ok(true);
     }
 
@@ -1014,15 +1018,15 @@ fn should_skip_virtual_entry(
         return Ok(false);
     }
 
-    if !parent_matched && !options.pattern_glob.is_empty() {
-        let matches_any = options.pattern_glob.iter().any(|p| p.matches(filename));
+    if !parent_matched && options.has_includes() {
+        let matches_any = options.matches_include(filename);
 
         if !matches_any {
             return Ok(true);
         }
     }
 
-    Ok(options.dir_only)
+    Ok(options.base.dir_only)
 }
 
 #[cfg(test)]
@@ -1045,15 +1049,17 @@ mod tests {
                 entry.file_type()
             }
         };
-        let ignore = TreeOptions {
-            gitignore: true,
-            ..Default::default()
-        };
+        let base = TreeOptions::default();
+        let mut ignore = ListingOptions::new(&base);
+        ignore.gitignore = true;
         let directories = TreeOptions {
             dir_only: true,
             ..Default::default()
         };
-        for (options, rules) in [(&ignore, &rules), (&directories, &empty)] {
+        for (options, rules) in [
+            (&ignore, &rules),
+            (&ListingOptions::new(&directories), &empty),
+        ] {
             let mut visible = Vec::new();
             for entry in fs::read_dir(path).unwrap() {
                 let entry = entry.unwrap();
@@ -1064,9 +1070,11 @@ mod tests {
             }
             assert_eq!(visible, [path.join("sibling")]);
 
-            assert!(list_directory_as_string(path.join("missing"), options).is_err());
+            assert!(options
+                .list_directory_as_string(path.join("missing"))
+                .is_err());
             let mut full = &mut [][..];
-            assert!(list_from_filesystem_with_writer(path, options, &mut full, false).is_err());
+            assert!(list_from_filesystem_with_writer(path, options, &mut full).is_err());
         }
 
         let unreadable = fs::read_dir(path)
@@ -1074,7 +1082,7 @@ mod tests {
             .map(Result::unwrap)
             .find(|entry| entry.file_name() == "unreadable")
             .unwrap();
-        for options in [&TreeOptions::default(), &ignore] {
+        for options in [&ListingOptions::new(&base), &ignore] {
             let result = read_entry(&unreadable, options, false, &empty, path, lookup);
             assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
         }

@@ -4,41 +4,13 @@ use rust_tree::rust_tree::traversal::list_directory_as_string;
 use std::fs;
 use tempfile::tempdir;
 
-fn default_options() -> TreeOptions {
-    TreeOptions {
-        all_files: false,
-        level: None,
-        full_path: false,
-        dir_only: false,
-        no_indent: false,
-        print_size: false,
-        human_readable: false,
-        pattern_glob: vec![],
-        exclude_patterns: vec![],
-        color: false,
-        no_color: false,
-        ascii: false,
-        sort_by_time: false,
-        reverse: false,
-        print_mod_date: false,
-        output_file: None,
-        file_limit: None,
-        dirs_first: false,
-        classify: false,
-        no_report: false,
-        print_permissions: false,
-        from_file: false,
-        icons: false,
-        prune: false,
-        match_dirs: false,
-        gitignore: false,
-    }
-}
-
-fn gitignore_options() -> TreeOptions {
-    let mut opts = default_options();
-    opts.gitignore = true;
-    opts
+fn list_with_ignore(
+    path: impl AsRef<std::path::Path>,
+    options: &TreeOptions,
+) -> std::io::Result<String> {
+    let mut listing = rust_tree::rust_tree::options::ListingOptions::new(options);
+    listing.gitignore = true;
+    listing.list_directory_as_string(path)
 }
 
 #[test]
@@ -50,10 +22,12 @@ fn root_gitignore_hides_matched_files_at_root() {
     fs::write(p.join("app.rs"), "").unwrap();
     fs::write(p.join("debug.log"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(output.contains("app.rs"), "Non-ignored file should appear");
     assert!(
         !output.contains("debug.log"),
@@ -71,7 +45,7 @@ fn root_gitignore_hides_matched_files_in_subdirectories() {
     fs::write(p.join("sub").join("nested.log"), "").unwrap();
     fs::write(p.join("sub").join("keep.txt"), "").unwrap();
 
-    let output = list_directory_as_string(p, &gitignore_options()).unwrap();
+    let output = list_with_ignore(p, &TreeOptions::default()).unwrap();
     assert!(
         !output.contains("nested.log"),
         "Gitignored file in subdirectory should be hidden"
@@ -92,10 +66,12 @@ fn nested_gitignore_applies_only_to_subtree() {
     fs::write(p.join("root.tmp"), "").unwrap();
     fs::write(p.join("sub").join("child.tmp"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         output.contains("root.tmp"),
         "root.tmp should appear (nested rule does not apply at root)"
@@ -118,10 +94,12 @@ fn parent_rules_stack_with_child_rules() {
     fs::write(p.join("sub").join("b.tmp"), "").unwrap();
     fs::write(p.join("sub").join("c.txt"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("a.log"),
         "Parent rule should hide .log in child"
@@ -142,10 +120,12 @@ fn ignore_file_works_same_as_gitignore() {
     fs::write(p.join("secret.txt"), "").unwrap();
     fs::write(p.join("public.txt"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("secret.txt"),
         ".ignore file should work like .gitignore"
@@ -162,8 +142,10 @@ fn no_op_when_gitignore_flag_not_passed() {
     fs::write(p.join("debug.log"), "").unwrap();
     fs::write(p.join("app.rs"), "").unwrap();
 
-    let mut opts = default_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
     let output = list_directory_as_string(p, &opts).unwrap();
     assert!(
@@ -180,7 +162,7 @@ fn no_op_when_no_gitignore_file_exists() {
 
     fs::write(p.join("hello.txt"), "").unwrap();
 
-    let output = list_directory_as_string(p, &gitignore_options()).unwrap();
+    let output = list_with_ignore(p, &TreeOptions::default()).unwrap();
     assert!(
         output.contains("hello.txt"),
         "No .gitignore file should not cause errors or hide files"
@@ -198,10 +180,12 @@ fn unanchored_glob_matches_at_any_depth() {
     fs::write(p.join("a").join("b").join("deep.log"), "").unwrap();
     fs::write(p.join("a").join("b").join("keep.txt"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(!output.contains("root.log"));
     assert!(!output.contains("deep.log"));
     assert!(output.contains("keep.txt"));
@@ -225,10 +209,12 @@ fn anchored_pattern_with_slash() {
     )
     .unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("root_out.rs"),
         "src/generated/root_out.rs should be hidden by anchored pattern"
@@ -250,10 +236,12 @@ fn leading_slash_anchor_matches_only_at_root() {
     fs::create_dir_all(p.join("src").join("build")).unwrap();
     fs::write(p.join("src").join("build").join("nested.o"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         output.contains("nested.o"),
         "src/build/nested.o should remain (not anchored at root)"
@@ -273,10 +261,12 @@ fn dir_only_pattern_matches_directories_not_files() {
     fs::write(p.join("build").join("out.o"), "").unwrap();
     fs::write(p.join("sub_build"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("out.o"),
         "Contents of build/ dir should be hidden"
@@ -296,10 +286,12 @@ fn negation_overrides_previous_rule() {
     fs::write(p.join("debug.log"), "").unwrap();
     fs::write(p.join("important.log"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(!output.contains("debug.log"), "debug.log should be hidden");
     assert!(
         output.contains("important.log"),
@@ -319,10 +311,12 @@ fn negation_order_last_match_wins() {
     .unwrap();
     fs::write(p.join("important.log"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("important.log"),
         "Last match wins: re-ignoring important.log should hide it"
@@ -339,10 +333,12 @@ fn parent_dir_exclusion_blocks_child_negation() {
     fs::write(p.join("build").join("output.txt"), "").unwrap();
     fs::write(p.join("build").join("other.o"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("output.txt"),
         "Cannot un-ignore file inside excluded parent directory"
@@ -362,12 +358,14 @@ fn prune_plus_gitignore() {
     fs::write(p.join("mixed").join("code.rs"), "").unwrap();
     fs::write(p.join("mixed").join("debug.log"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.pattern_glob = vec![Pattern::new("*.rs").unwrap()];
-    opts.prune = true;
+    let opts = TreeOptions {
+        all_files: true,
+        pattern_glob: Some(Pattern::new("*.rs").unwrap()),
+        prune: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         output.contains("mixed"),
         "mixed dir has .rs files, should survive prune"
@@ -389,11 +387,13 @@ fn pattern_plus_gitignore() {
     fs::write(p.join("code.rs"), "").unwrap();
     fs::write(p.join("data.txt"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.pattern_glob = vec![Pattern::new("*.log").unwrap()];
+    let opts = TreeOptions {
+        all_files: true,
+        pattern_glob: Some(Pattern::new("*.log").unwrap()),
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("app.log"),
         "Gitignored files excluded despite matching -P pattern"
@@ -410,12 +410,14 @@ fn matchdirs_plus_gitignore() {
     fs::write(p.join("mymod").join("code.rs"), "").unwrap();
     fs::write(p.join("mymod").join("cache.tmp"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.pattern_glob = vec![Pattern::new("mymod").unwrap()];
-    opts.match_dirs = true;
+    let opts = TreeOptions {
+        all_files: true,
+        pattern_glob: Some(Pattern::new("mymod").unwrap()),
+        match_dirs: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(output.contains("mymod"));
     assert!(output.contains("code.rs"), "Non-ignored child should show");
     assert!(
@@ -439,11 +441,13 @@ fn filelimit_plus_gitignore_uses_raw_count() {
     fs::write(p.join("small").join("d.rs"), "").unwrap();
     fs::write(p.join("small").join("e.log"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.file_limit = Some(2);
+    let opts = TreeOptions {
+        all_files: true,
+        file_limit: Some(2),
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("c.rs"),
         "big/ should be excluded by filelimit (raw count 3 > 2)"
@@ -461,10 +465,12 @@ fn hidden_plus_gitignore() {
     fs::write(p.join(".secret"), "").unwrap();
     fs::write(p.join("visible.txt"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         output.contains(".hidden"),
         "Hidden files shown with -a unless gitignored"
@@ -487,11 +493,13 @@ fn dir_only_plus_gitignore() {
     fs::write(p.join("src").join("main.rs"), "").unwrap();
     fs::write(p.join("build").join("out.o"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.dir_only = true;
+    let opts = TreeOptions {
+        all_files: true,
+        dir_only: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(output.contains("src"), "Non-ignored dir should appear");
     assert!(
         !output.contains("build"),
@@ -510,11 +518,13 @@ fn exclude_plus_gitignore_compose() {
     fs::write(p.join("notes.txt"), "").unwrap();
     fs::write(p.join("code.rs"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
-    opts.exclude_patterns = vec![Pattern::new("*.txt").unwrap()];
+    let opts = TreeOptions {
+        all_files: true,
+        exclude_patterns: vec![Pattern::new("*.txt").unwrap()],
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         !output.contains("debug.log"),
         "Gitignore should hide .log files"
@@ -552,10 +562,12 @@ fn nested_gitignore_anchored_pattern_matches_in_subtree() {
     fs::create_dir(p.join("config")).unwrap();
     fs::write(p.join("config").join("global.json"), "").unwrap();
 
-    let mut opts = gitignore_options();
-    opts.all_files = true;
+    let opts = TreeOptions {
+        all_files: true,
+        ..Default::default()
+    };
 
-    let output = list_directory_as_string(p, &opts).unwrap();
+    let output = list_with_ignore(p, &opts).unwrap();
     assert!(
         output.contains("code.rs"),
         "Non-ignored file in sub/ should appear"
@@ -578,11 +590,12 @@ fn fromfile_plus_gitignore_silently_ignored() {
     let content = "src/\nsrc/main.rs\nbuild/\nbuild/out.o\n";
     fs::write(&listing_file, content).unwrap();
 
-    let mut opts = default_options();
-    opts.from_file = true;
-    opts.gitignore = true;
+    let opts = TreeOptions {
+        from_file: true,
+        ..Default::default()
+    };
 
-    let result = list_directory_as_string(&listing_file, &opts);
+    let result = list_with_ignore(&listing_file, &opts);
     assert!(result.is_ok(), "fromfile + gitignore should not crash");
     let output = result.unwrap();
     assert!(output.contains("main.rs"));
