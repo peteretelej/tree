@@ -86,6 +86,18 @@ struct EntryInfo {
     children: Vec<EntryInfo>,
 }
 
+fn is_excluded(options: &TreeOptions, name: &str, relative_path: &Path) -> bool {
+    let path_options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
+    options.exclude_patterns.iter().any(|pattern| {
+        pattern.matches(name)
+            || (pattern.as_str().contains(std::path::is_separator)
+                && pattern.matches_with(&glob_text(relative_path.as_os_str()), path_options))
+    })
+}
+
 fn read_entry(
     entry: &fs::DirEntry,
     options: &TreeOptions,
@@ -99,10 +111,11 @@ fn read_entry(
         return Ok(None);
     }
     let name = glob_text(&name);
-    if options.exclude_patterns.iter().any(|p| p.matches(&name)) {
+    let path = entry.path();
+    let relative_path = || path.strip_prefix(root).unwrap_or(&path);
+    if !options.exclude_patterns.is_empty() && is_excluded(options, &name, relative_path()) {
         return Ok(None);
     }
-    let path = entry.path();
     let file_type = match lookup_type(entry) {
         Ok(file_type) => file_type,
         Err(error) if options.dir_only || !rules.is_empty() => {
@@ -111,9 +124,7 @@ fn read_entry(
         }
         Err(error) => return Err(error),
     };
-    if !rules.is_empty()
-        && rules.is_ignored(path.strip_prefix(root).unwrap_or(&path), file_type.is_dir())
-    {
+    if !rules.is_empty() && rules.is_ignored(relative_path(), file_type.is_dir()) {
         return Ok(None);
     }
     if !file_type.is_dir()
@@ -995,10 +1006,8 @@ fn should_skip_virtual_entry(
         return Ok(true);
     }
 
-    for exclude_pattern in &options.exclude_patterns {
-        if exclude_pattern.matches(filename) {
-            return Ok(true);
-        }
+    if is_excluded(options, filename, Path::new(&entry.path)) {
+        return Ok(true);
     }
 
     if entry.is_dir {
