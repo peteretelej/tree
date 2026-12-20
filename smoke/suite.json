@@ -633,6 +633,25 @@
       }
     },
     {
+      "id": "output.preserve-on-missing-full-path",
+      "args": [
+        "-f",
+        "-o",
+        "report",
+        "missing-dir"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "input": {
+        "report": "saved\n"
+      },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: No such file or directory (os error 2)\n"
+      }
+    },
+    {
       "id": "output.absent-on-invalid-root",
       "args": [
         "--output",
@@ -966,6 +985,19 @@
         "project/.hidden": "",
         "project/.gitignore": "*.log\n"
       },
+      "expect": {
+        "exit": 1,
+        "stderr": "Error: Invalid pattern: -P: \"[\": Pattern syntax error near position 0: invalid range pattern\n"
+      }
+    },
+    {
+      "id": "pattern.invalid-after-class",
+      "args": [
+        "--fromfile",
+        "-P",
+        "[a|b]*|["
+      ],
+      "stdin": "alpha\nbeta\n",
       "expect": {
         "exit": 1,
         "stderr": "Error: Invalid pattern: -P: \"[\": Pattern syntax error near position 0: invalid range pattern\n"
@@ -2269,6 +2301,30 @@
       }
     },
     {
+      "id": "archive.tar-parent-first",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-F"
+      ],
+      "stdin": "drwxr-xr-x me/staff 4096 2025-12-09 15:20 src/\n-rw-r--r-- me/staff 12 2025-12-09 15:20 src/main.rs\n",
+      "expect": {
+        "stdout": ".\n└── [4096]  src/\n    └── [12]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.tar-parent-last",
+      "args": [
+        "--fromfile",
+        "-s",
+        "-F"
+      ],
+      "stdin": "-rw-r--r-- me/staff 12 2025-12-09 15:20 src/main.rs\ndrwxr-xr-x me/staff 4096 2025-12-09 15:20 src/\n",
+      "expect": {
+        "stdout": ".\n└── [4096]  src/\n    └── [12]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
       "id": "archive.tar-bsd",
       "args": [
         "--fromfile",
@@ -2356,6 +2412,17 @@
       "stdin": "Archive:  test.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2025-07-26 19:41   src/\n      123  2025-07-26 19:41   src/main.rs\n---------                     -------\n      123                     2 files\n",
       "expect": {
         "stdout": ".\n└── src\n    └── [123]  main.rs\n\n1 directory, 1 file\n"
+      }
+    },
+    {
+      "id": "archive.zip-parent-last",
+      "args": [
+        "--fromfile",
+        "-s"
+      ],
+      "stdin": "123 2025-07-26 19:41 src/main.rs\n0 2025-07-26 19:41 src/\n0 2025-07-26 19:41 empty/\n",
+      "expect": {
+        "stdout": ".\n├── [0]  empty\n└── src\n    └── [123]  main.rs\n\n2 directories, 1 file\n"
       }
     },
     {

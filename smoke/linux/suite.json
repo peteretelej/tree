@@ -8,6 +8,12 @@
       "expect": {"stdout": "root\n└── keep.rs\n\n0 directories, 1 file\n"}
     },
     {
+      "id": "linux.pipe.plain",
+      "platforms": ["linux"],
+      "args": ["/fixtures/pipes"],
+      "expect": {"stdout": "pipes\n├── pipe\n└── regular\n\n0 directories, 2 files\n"}
+    },
+    {
       "id": "pipe",
       "platforms": ["linux"],
       "args": ["-F", "/fixtures/pipes"],
@@ -18,6 +24,12 @@
       "platforms": ["linux"],
       "args": ["-P", "[]|]*|*.rs", "/fixtures/class"],
       "expect": {"stdout": "class\n├── ]tag\n├── a.rs\n└── |tag\n\n0 directories, 3 files\n"}
+    },
+    {
+      "id": "linux.socket.plain",
+      "platforms": ["linux"],
+      "args": ["/fixtures/sockets"],
+      "expect": {"stdout": "sockets\n└── service\n\n0 directories, 1 file\n"}
     },
     {
       "id": "linux.socket",
