@@ -16,9 +16,9 @@ if [[ -n ${SMOKEPOD:-} ]]; then
     cp -- "$SMOKEPOD" "$cli"
 else
     curl --fail --silent --show-error --location --proto '=https' --max-time 90 --retry 2 \
-        https://github.com/peteretelej/smokepod/releases/download/v1.3.0/smokepod_linux_amd64 -o "$cli"
+        https://github.com/peteretelej/smokepod/releases/download/v1.4.0/smokepod_linux_amd64 -o "$cli"
 fi
-echo "d6b2607cdc33cea037b073ab4f015a757da21cb924378907585103b3c48aedb4  $cli" | sha256sum --check
+echo "73575a94e8edc347b4647a81ca8e507b69ac3a3fb88e45b128a1e7c557d38813  $cli" | sha256sum --check
 chmod 755 "$cli"
 export PATH="$out:$PATH"
 "$cli" --version
@@ -63,9 +63,18 @@ observe() {
                 cd /smoke
             fi
             exec setpriv --reuid=65534 --regid=65534 --clear-groups \
-                /smokepod check --suite . --target /tree --json
+                /smokepod check --suite . --target /tree --json --summary
         ' bash "$group" > "$dir/check.json" 2> "$dir/check.log" || status=$?
     echo "$status" > "$dir/status"
+    if (( status != 0 )); then
+        echo "SmokePod $group/$role (exit $status). See $group/$role/check.log" >&2
+        # Allow for the 32 KiB summary and its footer. Keep engine diagnostics in the log.
+        tail -c 34K "$dir/check.log" | awk '
+            /^Smokepod / { summary = 1 }
+            summary && !/::|##\[/ { print }
+            /See the JSON report for details\.$/ { summary = 0 }
+        ' >&2
+    fi
 }
 
 stage candidate "$2"

@@ -31,12 +31,16 @@ class GradeTest(unittest.TestCase):
         directory.mkdir()
         shutil.copy(Path("/usr/bin") / executable, directory / "tree")
         result = subprocess.run(
-            ["smokepod", "check", "--suite", self.root, "--target", "./tree", "--json", *extra],
+            [
+                "smokepod", "check", "--suite", self.root, "--target", "./tree",
+                "--json", "--summary", *extra,
+            ],
             cwd=directory, capture_output=True, timeout=30,
         )
         self.assertIn(result.returncode, (0, 1), result.stdout)
         (directory / "check.json").write_bytes(result.stdout)
         (directory / "status").write_bytes(f"{result.returncode}\n".encode())
+        return result.stderr
 
     def grade(self, correct, regression=None):
         command = [sys.executable, "grade.py", "."]
@@ -64,7 +68,10 @@ class GradeTest(unittest.TestCase):
 
     def test_identical_binaries_with_inherited_failure(self):
         self.check("base", "truncate")
-        self.check("candidate", "truncate")
+        summary = self.check("candidate", "truncate")
+        self.assertIn(b"fail preserve", summary)
+        self.assertIn(b"files/report", summary)
+        self.assertNotIn(b"saved", summary)
         self.assertIn(b"inherited failure preserve", self.grade(b"fail\n", b"pass\n"))
 
     def test_changed_failure_only_in_file(self):

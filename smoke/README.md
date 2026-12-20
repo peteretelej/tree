@@ -4,7 +4,7 @@ The [core suite](suite.json) checks literal arguments, stdin, exit status, exact
 
 ## Run the Linux checks
 
-Use Linux x86-64, Bash, Docker, Python 3.11 or newer, curl and GNU coreutils. From the repository root, build a trusted checkout and run both suites. Choose a fresh output directory each time.
+Use Linux x86-64, Bash, Docker, Python 3.11 or newer, curl, awk and GNU coreutils. From the repository root, build a trusted checkout and run both suites. Choose a fresh output directory each time.
 
 ```sh
 cargo build --release --locked --bin tree
@@ -17,13 +17,15 @@ To compare two Linux executables, put the candidate first and the base last. Fro
 bash ../base/smoke/run.sh target/comparison ./target/release/tree ../base/target/release/tree
 ```
 
-The runner also accepts a source directory in either binary position. It mounts that directory read-only in a disposable Rust build container. Use clean source directories without secrets. The build needs registry access. The checks run offline. Set `CONTAINER_ENGINE=podman` for Podman or `SMOKEPOD=/path/to/smokepod` to reuse the Linux release binary. The runner verifies the same v1.3.0 SHA-256 in both download and reuse modes.
+The runner also accepts a source directory in either binary position. It mounts that directory read-only in a disposable Rust build container. Use clean source directories without secrets. The build needs registry access. The checks run offline. Set `CONTAINER_ENGINE=podman` for Podman or `SMOKEPOD=/path/to/smokepod` to reuse the Linux release binary. The runner verifies the same v1.4.0 SHA-256 in both download and reuse modes.
+
+Each `smokepod check --json --summary` run saves its report in `check.json` and its summary and container diagnostics in `check.log`. On failure, the runner prints the suite and role (for example, `core/candidate` or `linux/base`) and the SmokePod summary. The summary shows up to five distinct differences without output previews. The JSON report includes previews.
 
 Open `core/candidate/check.json` or `linux/candidate/check.json` under the results directory. The corresponding `status` is the SmokePod exit code. Codes 0 and 1 mean a completed check, with 1 identifying mismatches. Treat a missing report, a missing verdict, or any other check status as incomplete. See `check.log` for container diagnostics and `build.log` for source builds. Local runs return nonzero on a failed assertion or incomplete evidence. A comparison can report `regression=pass` alongside `correctness=fail`.
 
 ## Reproduce one case
 
-The core suite needs only the [SmokePod v1.3.0 executable](https://github.com/peteretelej/smokepod/releases/tag/v1.3.0) and a trusted build. Copy the Cargo output first. SmokePod rejects multiply linked files and the name affects help and usage text.
+The core suite needs only the [SmokePod v1.4.0 executable](https://github.com/peteretelej/smokepod/releases/tag/v1.4.0) and a trusted build. Copy the Cargo output first. SmokePod rejects multiply linked files and the name affects help and usage text.
 
 ```sh
 mkdir -p target/smoke-bin
@@ -44,7 +46,7 @@ Omit `--case` to run all eligible core cases. Some diagnostics are specific to L
 
 ## Read the two CI checks
 
-[GitHub Actions](../.github/workflows/smokepod.yml) runs independently of lint. On main it tests the pushed release build. On a pull request it builds the base and the proposed merge separately and uses the base revision's suite, fixtures and grader for both. The workflow needs the contract on the base branch before the first comparison. A change to expectations needs independent review and takes effect on main once landed.
+[GitHub Actions](../.github/workflows/smokepod.yml) runs independently of lint. On main it tests the pushed release build. On a pull request it builds the base and the proposed merge separately and uses the base revision's runner, suite, fixtures and grader for both. Run proposed runner changes locally before merging. A change to expectations needs independent review and takes effect on main once landed.
 
 - **SmokePod correctness** requires every candidate case to pass. A known failure stays visible.
 - **SmokePod regression** is the pull request gate. It accepts repairs and identical inherited failures. A new failure or a change to an unresolved failure's exit status, output or named files blocks it. Missing or inconsistent evidence also blocks it.
