@@ -15,3 +15,7 @@ smoke/samples/*.bin binary
 *.jpg binary
 
 store-assets/** linguist-vendored
+
+# Exclude test infrastructure and development tooling from language statistics
+smoke/** -linguist-detectable
+scripts/** -linguist-detectable
