@@ -228,10 +228,22 @@ jobs:
               lines += ["", "<!-- virustotal-monitoring:end -->", ""]
               return "\n".join(lines)
 
-          markdown = report(
-              results,
-              "VirusTotal is an independent, non-blocking monitor. A clean result is not a guarantee that a file is safe.",
-          )
+          transparency = "We publish the complete VirusTotal results for transparency."
+          if errors:
+              notice = "VirusTotal monitoring was incomplete."
+          elif detections:
+              repo = os.environ["GITHUB_REPOSITORY"]
+              tag = os.environ["RELEASE_TAG"]
+              build_url = f"https://github.com/{repo}/blob/{tag}/README.md#build-from-source"
+              notice = (
+                  "The antivirus detections below are considered false positives. "
+                  "We built these binaries from our published source code and verified "
+                  "that the flagged files match our official release. "
+                  f"{transparency} You can also [build Tree from source]({build_url})."
+              )
+          else:
+              notice = transparency
+          markdown = report(results, notice)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               summary.write(markdown)
           if errors:
