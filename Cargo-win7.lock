@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "rust_tree"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "ansi_term",
  "assert_cmd",

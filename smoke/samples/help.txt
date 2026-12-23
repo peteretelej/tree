@@ -1,4 +1,4 @@
-rust_tree 1.4.0
+rust_tree 1.5.0
 
 tree is a cross-platform tree application and library that produces
 an indented directory listing of files.
