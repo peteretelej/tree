@@ -55,6 +55,10 @@ You can easily download binaries for different platforms from the [Releases Page
 - Add to your PATH: place in `/usr/local/bin` or `~/.local/bin` (Unix/macOS), or add the folder to PATH (Windows)
 - Your system may have a built-in `tree` command; consider renaming this binary (e.g., `treecli`)
 
+#### Antivirus detections
+
+See the scan results linked in each release. Report suspected false positives to your antivirus vendor and suspected tampering to the project.
+
 ### Install with Cargo (Rust)
 
 You can also install via crates.io (stable releases):

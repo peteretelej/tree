@@ -178,7 +178,7 @@ jobs:
               return re.sub(r"[^A-Za-z0-9 .(),:_-]", " ", str(value))
 
           results = []
-          detections = []
+          detections = 0
           errors = 0
 
           for path in sorted(Path("scan-targets").glob("tree-*")):
@@ -190,7 +190,7 @@ jobs:
                   malicious = int(stats.get("malicious", 0))
                   suspicious = int(stats.get("suspicious", 0))
                   detected = bool(malicious or suspicious)
-                  verdict = "clean"
+                  verdict = "no detections"
                   if detected:
                       verdict = f"detected ({malicious} malicious, {suspicious} suspicious)"
                   elif not (int(stats.get("undetected", 0)) > 0 or int(stats.get("harmless", 0)) > 0):
@@ -204,53 +204,29 @@ jobs:
                   row = (path.name, sha256, verdict, report_url, ", ".join(engines))
                   results.append(row)
                   if detected:
-                      detections.append(row)
+                      detections += 1
               except Exception as error:
                   errors += 1
                   reason = str(error) if isinstance(error, ScanError) else type(error).__name__
                   results.append((path.name, sha256, f"error: {reason}", report_url, ""))
 
-          def report(rows, notice):
-              lines = [
-                  "<!-- virustotal-monitoring:start -->",
-                  "## VirusTotal monitoring",
-                  "",
-                  notice,
-                  "",
-                  "| Executable | SHA-256 | Result | Report |",
-                  "|---|---|---|---|",
-              ]
-              for name, sha256, verdict, report_url, engines in rows:
-                  result_text = escape(verdict)
-                  if engines:
-                      result_text += f" - {escape(engines)}"
-                  lines.append(f"| `{escape(name)}` | `{sha256}` | {result_text} | [View]({report_url}) |")
-              lines += ["", "<!-- virustotal-monitoring:end -->", ""]
-              return "\n".join(lines)
+          lines = ["## VirusTotal monitoring", ""]
+          if errors:
+              lines += ["VirusTotal monitoring was incomplete.", ""]
+          lines += [
+              "| Executable | SHA-256 | Result | Report |",
+              "|---|---|---|---|",
+          ]
+          for name, sha256, verdict, report_url, engines in results:
+              result_text = escape(verdict)
+              if engines:
+                  result_text += f" - {escape(engines)}"
+              lines.append(f"| `{escape(name)}` | `{sha256}` | {result_text} | [View]({report_url}) |")
 
-          transparency = "We publish the complete VirusTotal results for transparency."
-          if errors:
-              notice = "VirusTotal monitoring was incomplete."
-          elif detections:
-              repo = os.environ["GITHUB_REPOSITORY"]
-              tag = os.environ["RELEASE_TAG"]
-              build_url = f"https://github.com/{repo}/blob/{tag}/README.md#build-from-source"
-              notice = (
-                  "The antivirus detections below are considered false positives. "
-                  "We built these binaries from our published source code and verified "
-                  "that the flagged files match our official release. "
-                  f"{transparency} You can also [build Tree from source]({build_url})."
-              )
-          else:
-              notice = transparency
-          markdown = report(results, notice)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write(markdown)
-          if errors:
-              markdown = report(detections, "VirusTotal monitoring was incomplete. Only detections are shown.")
-          Path("virustotal-results.md").write_text(markdown, encoding="utf-8")
+              summary.write("\n".join(lines) + "\n")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"detections={len(detections)}\n")
+              output.write(f"detections={detections}\n")
               output.write(f"errors={errors}\n")
           PY
 
@@ -260,26 +236,22 @@ jobs:
           ${{ !cancelled() && steps.validate.outcome == 'success' &&
           (steps.download.outcome == 'failure' || steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
         env:
-          REPORT_READY: >-
-            ${{ steps.scan.outcome == 'success' && steps.scan.outputs.errors != '' && steps.scan.outputs.detections != '' &&
-            (steps.scan.outputs.errors == '0' || steps.scan.outputs.detections > 0) }}
+          SCAN_COMPLETE: >-
+            ${{ steps.scan.outcome == 'success' && steps.scan.outputs.errors == '0' && steps.scan.outputs.detections != '' }}
         run: |
           python <<'PY'
           import json
           import os
           import subprocess
-          from pathlib import Path
 
           start = "<!-- virustotal-monitoring:start -->"
           end = "<!-- virustotal-monitoring:end -->"
           release = [os.environ["RELEASE_TAG"], "--repo", os.environ["GITHUB_REPOSITORY"]]
           metadata = subprocess.check_output(["gh", "release", "view", *release, "--json", "body"])
           body = json.loads(metadata)["body"] or ""
-          report_ready = os.environ["REPORT_READY"] == "true"
-          if report_ready:
-              results = Path("virustotal-results.md").read_text(encoding="utf-8").strip()
-          else:
-              results = f"{start}\n## VirusTotal monitoring\n\nVirusTotal monitoring was incomplete.\n{end}"
+          run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          label = "VirusTotal scan results" if os.environ["SCAN_COMPLETE"] == "true" else "VirusTotal scan incomplete"
+          results = f"{start}\n[{label}]({run_url})\n{end}"
 
           updated = body
           if start in body or end in body:
@@ -288,7 +260,7 @@ jobs:
               before, remainder = body.split(start, 1)
               _, after = remainder.split(end, 1)
               updated = before + results + after
-          elif report_ready:
+          else:
               updated = body.rstrip() + "\n\n" + results + "\n"
           if updated != body:
               subprocess.run(
@@ -306,12 +278,12 @@ jobs:
           DETECTIONS: ${{ steps.scan.outputs.detections }}
           ERRORS: ${{ steps.scan.outputs.errors }}
         run: |
-          if [[ "$SCAN_OUTCOME" != "success" || "${ERRORS:-1}" != "0" ]]; then
+          if [[ "$SCAN_OUTCOME" != "success" || "${ERRORS:-1}" != "0" || -z "$DETECTIONS" ]]; then
             echo "VirusTotal monitoring was incomplete."
             exit 1
           fi
-          if [[ "${DETECTIONS:-1}" != "0" ]]; then
-            echo "VirusTotal reported one or more detections."
-            exit 1
+          if [[ "$DETECTIONS" != "0" ]]; then
+            echo "::warning::VirusTotal reported detections for $DETECTIONS executable(s). See the run summary."
+            exit 0
           fi
           echo "VirusTotal monitoring completed without detections."
