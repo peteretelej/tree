@@ -108,6 +108,8 @@ rustup default stable
 ./tree --help
 ```
 
+Repeated options use the last value, except `-P` and `-I`, which accumulate patterns.
+
 `--exclude` (`-I`) matches names at any depth. Use `/` to match a path relative
 to the directory being listed, including on Windows. For example,
 `tree --exclude "rust/target" project` skips `project/rust/target` and its

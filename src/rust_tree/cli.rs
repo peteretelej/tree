@@ -16,7 +16,6 @@ pub fn parse_glob_pattern(s: &str) -> Result<Pattern, String> {
     author,
     version,
     about,
-    args_override_self=true,
     long_about = None,
     help_template = "\
 {name} {version}
@@ -269,11 +268,13 @@ struct Invocation {
 
 impl Invocation {
     fn executable_command() -> Command {
-        Self::command().mut_args(|arg| match arg.get_id().as_str() {
-            "pattern" => arg.action(ArgAction::Append),
-            "level" => arg.value_parser(clap::value_parser!(u32).range(1..)),
-            _ => arg,
-        })
+        Self::command()
+            .args_override_self(true)
+            .mut_args(|arg| match arg.get_id().as_str() {
+                "pattern" => arg.action(ArgAction::Append),
+                "level" => arg.value_parser(clap::value_parser!(u32).range(1..)),
+                _ => arg,
+            })
     }
 
     fn run(mut matches: ArgMatches) -> io::Result<()> {
@@ -511,6 +512,17 @@ mod tests {
     }
 
     #[test]
+    fn executable_overrides_valid_options_only() {
+        let matches = Invocation::executable_command()
+            .try_get_matches_from(["tree", "--filelimit=1", "--filelimit", "3"])
+            .unwrap();
+        assert_eq!(matches.get_one::<u64>("file_limit"), Some(&3));
+        assert!(Invocation::executable_command()
+            .try_get_matches_from(["tree", "-L", "0", "-L", "2"])
+            .is_err());
+    }
+
+    #[test]
     fn executable_and_library_grammars() {
         let depth = ["tree", "-L", "0"];
         assert_eq!(Cli::try_parse_from(depth).unwrap().level, Some(0));
@@ -518,6 +530,7 @@ mod tests {
             .try_get_matches_from(depth)
             .is_err());
         for args in [
+            &["tree", "-L", "1", "-L", "3"][..],
             &["tree", "-P", "a", "-P", "b"][..],
             &["tree", "--gitignore"],
             &["tree", "--highlight"],
