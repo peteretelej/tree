@@ -753,14 +753,51 @@
       "id": "cli.duplicate-flag",
       "args": [
         "-a",
-        "--all"
+        "--all",
+        "project"
       ],
-      "platforms": [
-        "linux"
-      ],
+      "input": {
+        "project/.env": ""
+      },
       "expect": {
-        "exit": 2,
-        "stderr": "error: the argument '--all' cannot be used multiple times\n\nUsage: tree [OPTIONS] [PATH]\n\nFor more information, try '--help'.\n"
+        "stdout": "project\n└── .env\n\n0 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "cli.level.override",
+      "args": [
+        "-L",
+        "1",
+        "--level=2",
+        "project"
+      ],
+      "input": {
+        "project/src/main.rs": "",
+        "project/src/lib/deep.rs": ""
+      },
+      "expect": {
+        "stdout": "project\n└── src\n    ├── lib\n    └── main.rs\n\n2 directories, 1 file\n"
+      }
+    },
+    {
+      "id": "cli.output.override",
+      "args": [
+        "-o",
+        "first",
+        "--output",
+        "second",
+        "project"
+      ],
+      "input": {
+        "project/file": ""
+      },
+      "expect": {
+        "files": {
+          "first": {
+            "absent": true
+          },
+          "second": "project\n└── file\n\n0 directories, 1 file\n"
+        }
       }
     },
     {
