@@ -16,6 +16,7 @@ pub fn parse_glob_pattern(s: &str) -> Result<Pattern, String> {
     author,
     version,
     about,
+    args_override_self=true,
     long_about = None,
     help_template = "\
 {name} {version}
